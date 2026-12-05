@@ -20,8 +20,9 @@ def list_stores(include_inactive: bool = True, service: StoresService = Depends(
 
 
 @router.post("", response_model=StoreOut, status_code=201)
-def create_store(payload: StoreInput, service: StoresService = Depends(stores_service)):
-    return service.create_store(payload)
+def create_store(payload: StoreInput, create_money_accounts: bool = True,
+                 service: StoresService = Depends(stores_service)):
+    return service.create_store(payload, create_money_accounts=create_money_accounts)
 
 
 @router.put("/{store_id}", response_model=StoreOut)

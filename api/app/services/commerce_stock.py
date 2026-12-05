@@ -61,6 +61,8 @@ def resolve_product_lines(db, company_id: str, lines, vendor_id: str | None = No
             raise HTTPException(422, "Select an active product from this company")
         if product.get("is_draft") and not allow_drafts:
             raise HTTPException(422, f"{product['name']} is a draft product. Confirm it in Product Inventory before selling it")
+        if vendor_id is None and product.get("inventory_purpose") == "own_use":
+            raise HTTPException(422, f"{product['name']} is kept for the business's own use and cannot be sold")
         variant = None
         if line.variant_id:
             variant = db.execute(text("select * from product_variants where id=:id and product_id=:product and is_active=true"),

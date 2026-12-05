@@ -22,9 +22,9 @@ class OperationsDashboardTests(TenantDatabaseCase):
             db.execute(text("""insert into invoices(company_id,store_id,customer_party_id,invoice_number,invoice_date,
                 subtotal,gst_total,total,status,cancelled_at) values(:company,:store,:party,'HIST','2031-01-10',100,0,100,'CANCELLED','2031-02-01')"""),
                 {"company": company, "store": store, "party": party})
-            db.execute(text("""insert into purchases(company_id,store_id,vendor_party_id,purchase_date,subtotal,gst_total,total,
+            db.execute(text("""insert into purchases(company_id,store_id,vendor_party_id,bill_number,purchase_date,subtotal,gst_total,total,
                 amount_paid,payment_status,receipt_status,receipt_type,status,cancelled_at,line_items)
-                values(:company,:store,:party,'2031-01-10',60,0,60,0,'UNPAID','PENDING','PRODUCT','CANCELLED','2031-02-01','[]')"""),
+                values(:company,:store,:party,'HIST','2031-01-10',60,0,60,0,'UNPAID','PENDING','PRODUCT','CANCELLED','2031-02-01','[]')"""),
                 {"company": company, "store": store, "party": party})
             db.commit()
         january = self.client.get("/dashboard", params={"month": "2031-01-01"}).json()
@@ -47,7 +47,7 @@ class OperationsDashboardTests(TenantDatabaseCase):
             account = db.execute(text("""insert into accounts(company_id,nickname,account_type,is_company_account)
                 values(:company,'Dashboard cash','cash',true) returning id"""), {"company": company}).scalar_one()
             other_account = db.execute(text("""insert into accounts(company_id,nickname,account_type,is_company_account)
-                values(:company,'Dashboard bank','bank',true) returning id"""), {"company": company}).scalar_one()
+                values(:company,'Dashboard bank','bank',false) returning id"""), {"company": company}).scalar_one()
             original = db.execute(text("""insert into account_transactions(company_id,from_account_id,amount,transaction_date)
                 values(:company,:account,40,'2026-01-10') returning id"""), {"company": company, "account": account}).scalar_one()
             db.execute(text("""insert into account_transactions(company_id,to_account_id,amount,transaction_date,reversal_of_transaction_id)
@@ -86,9 +86,9 @@ class OperationsDashboardTests(TenantDatabaseCase):
                 (main, "PENDING", "SERVICE", "POSTED", "10"),
                 (main, "PENDING", "PRODUCT", "CANCELLED", "10"),
             ]:
-                db.execute(text("""insert into purchases(company_id,store_id,vendor_party_id,purchase_date,subtotal,gst_total,total,
+                db.execute(text("""insert into purchases(company_id,store_id,vendor_party_id,bill_number,purchase_date,subtotal,gst_total,total,
                     amount_paid,payment_status,receipt_status,receipt_type,status,line_items)
-                    values(:company,:store,:party,'2026-01-10',10,0,10,0,'UNPAID',:receipt,:kind,:status,cast(:lines as jsonb))"""),
+                    values(:company,:store,:party,'RAW-'||gen_random_uuid()::text,'2026-01-10',10,0,10,0,'UNPAID',:receipt,:kind,:status,cast(:lines as jsonb))"""),
                     {"company": company, "store": store, "party": party, "receipt": receipt, "kind": kind, "status": status,
                      "lines": json.dumps([{"quantity": quantity}])})
             shopper = db.execute(text("""insert into shopper_accounts(company_id,email,display_name,supabase_uid)

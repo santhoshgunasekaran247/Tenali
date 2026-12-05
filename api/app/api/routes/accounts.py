@@ -1,10 +1,13 @@
-from datetime import datetime
+from datetime import date, datetime
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_db
+from app.api.routes.cash_gl import router as cash_gl_router
+from app.api.routes.expense_gl_review import router as expense_gl_review_router
 from app.schemas.accounts import (
     AccountCreate,
     AccountTallyResponse,
@@ -13,6 +16,7 @@ from app.schemas.accounts import (
     AccountOut,
     BusinessPaymentCreate,
     BusinessPaymentOut,
+    CardSettlementCreate,
     AccountTransactionCreate,
     AccountTransactionListResponse,
     AccountTransactionOut,
@@ -24,6 +28,7 @@ from app.schemas.accounts import (
     TransactionReverseCreate,
     TransactionReverseOut,
 )
+from app.services import card_settlements
 from app.services.accounts_service import AccountsService
 
 router = APIRouter()
@@ -33,10 +38,12 @@ router = APIRouter()
 def list_accounts(
     company_id: str | None = None,
     active_only: bool = True,
+    store_id: UUID | None = None,
     db: Session = Depends(get_db),
 ):
     service = AccountsService(db)
-    return service.list_accounts(company_id=company_id, active_only=active_only)
+    return service.list_accounts(company_id=company_id, active_only=active_only,
+                                 store_id=str(store_id) if store_id else None)
 
 
 @router.post("", response_model=AccountOut, status_code=201)
@@ -179,6 +186,16 @@ def list_business_payments(company_id: str | None = None, limit: int = 100,
                                                  page_size=page_size, cursor=cursor, from_date=from_date, to_date=to_date)
 
 
+@router.get("/card-settlements")
+def card_settlements_pending(company_id: str | None = None, as_of: date | None = None, db: Session = Depends(get_db)):
+    return card_settlements.pending(db, AccountsService(db)._resolve_company_id(company_id), as_of)
+
+
+@router.post("/card-settlements", status_code=201)
+def settle_card_payments(payload: CardSettlementCreate, company_id: str | None = None, db: Session = Depends(get_db)):
+    return card_settlements.settle(db, AccountsService(db)._resolve_company_id(company_id), payload)
+
+
 @router.get("/period-locks", response_model=PeriodLockListResponse)
 def list_period_locks(
     company_id: str | None = None,
@@ -289,3 +306,7 @@ def csv_file_response(output, filename: str) -> StreamingResponse:
             output.close()
     return StreamingResponse(chunks(), media_type="text/csv",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+router.include_router(cash_gl_router)
+router.include_router(expense_gl_review_router)

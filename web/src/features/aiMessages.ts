@@ -12,7 +12,7 @@ const COUNT_WORDS = ["qty", "quantity", "stock", "count", "difference", "referen
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const NO_DRAFT = "No draft was saved in this reply.";
 const TITLES: Record<string, string> = { reconciliation: "Stock by store", reorder: "Low stock",
-  account_journal: "Account entries", hsn: "HSN codes", parties: "Customers & vendors" };
+  account_journal: "Account entries", hsn: "HSN codes", parties: "Customers & suppliers" };
 
 type Row = Record<string, unknown>;
 

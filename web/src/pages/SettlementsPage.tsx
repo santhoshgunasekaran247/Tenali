@@ -7,6 +7,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { PartySelect } from "../components/PartySelect";
+import { LoanInterestPanel } from "../components/LoanInterestPanel";
 import type {
   Account,
   BorrowingDirection,
@@ -42,10 +43,10 @@ function formatMoney(value: number): string {
 }
 
 const DIRECTION_LABELS: Record<BorrowingDirection, string> = {
-  borrow: "Borrowed from party",
-  repay: "Repaid to party",
-  lend: "Lent to party",
-  collect: "Collected from party",
+  borrow: "We took a loan (money came in)",
+  repay: "We repaid a loan (money went out)",
+  lend: "We gave a loan (money went out)",
+  collect: "We were repaid (money came in)",
 };
 
 export function SettlementsPage() {
@@ -63,6 +64,7 @@ export function SettlementsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loanRefresh, setLoanRefresh] = useState(0);
   const loadVersion = useRef(0);
 
   const load = async () => {
@@ -121,6 +123,7 @@ export function SettlementsPage() {
       });
 
       setForm(EMPTY_FORM);
+      setLoanRefresh(value => value + 1);
       await load();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to save settlement record.");
@@ -133,11 +136,11 @@ export function SettlementsPage() {
     <div className="ops-page finance-ops-page">
       <section className="ops-hero">
         <PortalHomeLink />
-        <p className="eyebrow">Operations</p>
-        <h1>Borrowing & Settlements</h1>
+        <p className="eyebrow">Accounting</p>
+        <h1>Borrowing & Lending</h1>
         <p>
-          Track borrow and repay events per person with account-linked entries, so outstanding dues
-          and settlement history are always auditable.
+          Loans the business took (from a bank, a relative or a lender) and loans it gave (to a friend, a worker or another
+          business). Record the money when it moves; each lender or borrower gets its own page in the books automatically.
         </p>
       </section>
 
@@ -287,6 +290,10 @@ export function SettlementsPage() {
             </table>
           </div>
         </article>
+      </section>
+
+      <section className="ops-grid ops-grid-single">
+        <LoanInterestPanel accounts={accounts} refreshKey={loanRefresh} onChanged={() => void load()} />
       </section>
 
       <section className="ops-grid ops-grid-single">

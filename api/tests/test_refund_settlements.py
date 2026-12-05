@@ -1,6 +1,6 @@
 import os
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -71,6 +71,10 @@ class RefundSettlementTests(unittest.TestCase):
         self.assertEqual({item["direction"] for item in listing["items"]}, {"PAY_CUSTOMER"})
         self.assertEqual((listing["summary"]["customer_count"], Decimal(str(listing["summary"]["customer_amount"]))), (2, Decimal("700")))
         self.assertEqual(listing["items"][0]["original_account_name"], "Bank")
+        from app.api.routes.settlements import refund_summary_as_of
+        dated = refund_summary_as_of(date.today(), self.db)
+        self.assertEqual((dated["customer_count"], Decimal(str(dated["customer_amount"])),
+                          dated["excluded_invalid_count"]), (2, Decimal("700"), 0))
 
         from app.schemas.accounts import AccountCreate
         cash = self.accounts.create_account(self.company, AccountCreate(nickname="Cash drawer", account_type="cash"))
@@ -90,6 +94,8 @@ class RefundSettlementTests(unittest.TestCase):
             service.settle(other["id"], RefundSettle(account_id=str(cash["id"]), settled_on=date(2999, 1, 1)))
         self.assertEqual(future.exception.status_code, 422)
         self.assertEqual(service.summary()["customer_count"], 1)
+        dated = refund_summary_as_of(date.today(), self.db)
+        self.assertEqual((dated["customer_count"], dated["excluded_invalid_count"]), (1, 0))
 
         from app.services.dashboard_service import DashboardService
         dashboard = DashboardService(self.db).summary()
@@ -133,11 +139,58 @@ class RefundSettlementTests(unittest.TestCase):
         service = RefundSettlementsService(self.db)
         [refund] = service.list("PENDING")["items"]
         self.assertEqual((refund["direction"], refund["document_number"], Decimal(str(refund["amount"]))), ("RECEIVE_VENDOR", "V-9", Decimal("120")))
+        dated = service.summary_as_of(date.today())
+        self.assertEqual((dated["vendor_count"], Decimal(str(dated["vendor_amount"])),
+                          dated["excluded_invalid_count"]), (1, Decimal("120"), 0))
         service.settle(refund["id"], RefundSettle(account_id=str(self.bank["id"]), payment_mode="upi"))
         reversal = self.rows("""select r.from_account_id, r.to_account_id, r.payment_mode from account_transactions r
             join refund_settlements s on s.reversal_transaction_id=r.id where s.id=cast(:id as uuid)""", id=refund["id"])[0]
         self.assertEqual((reversal["from_account_id"], str(reversal["to_account_id"]), reversal["payment_mode"]), (None, str(self.bank["id"]), "upi"))
         self.assertEqual(service.summary()["vendor_count"], 0)
+        self.assertEqual(service.summary_as_of(date.today())["excluded_invalid_count"], 0)
+
+    def test_dated_summary_excludes_refund_with_mismatched_payment_evidence(self):
+        from app.services.document_cancellation import Cancellation, cancel_document
+        from app.services.refund_settlements import RefundSettlementsService
+
+        invoice_id, _ = self.paid_invoice()
+        result = cancel_document(self.db, self.company, "invoice", invoice_id,
+                                 Cancellation(reason="Wrong customer", reverse_payments=True))
+        invalid = next(item for item in result["refunds"] if Decimal(item["amount"]) == Decimal("400"))
+        cases = (
+            "update refund_settlements set amount=401 where company_id=:company and id=:id",
+            """update account_transactions set amount=401 where company_id=:company and id=(
+                select original_transaction_id from refund_settlements where company_id=:company and id=:id)""",
+            """update account_transactions set source_id=:other where company_id=:company and id=(
+                select original_transaction_id from refund_settlements where company_id=:company and id=:id)""",
+        )
+        for statement in cases:
+            with self.subTest(statement=statement), self.db.begin_nested() as savepoint:
+                self.db.execute(self.text(statement),
+                                {"company": self.company, "id": invalid["id"], "other": uuid4()})
+                report = RefundSettlementsService(self.db).summary_as_of(date.today())
+                self.assertEqual((report["customer_count"], Decimal(str(report["customer_amount"])),
+                                  report["excluded_invalid_count"]), (1, Decimal("300"), 1))
+                savepoint.rollback()
+
+    def test_settlement_rejects_reversal_date_inconsistent_with_cancellation(self):
+        from app.services.document_cancellation import Cancellation, cancel_document
+        from app.services.refund_settlements import RefundSettle, RefundSettlementsService
+
+        invoice_id, _ = self.paid_invoice()
+        result = cancel_document(self.db, self.company, "invoice", invoice_id,
+                                 Cancellation(reason="Wrong customer", reverse_payments=True))
+        refund_id = result["refunds"][0]["id"]
+        self.db.execute(self.text("""update account_transactions set transaction_date=:day
+            where company_id=:company and id=(select reversal_transaction_id
+                from refund_settlements where company_id=:company and id=:id)"""),
+                        {"company": self.company, "id": refund_id, "day": date.today() - timedelta(days=1)})
+        with self.assertRaises(HTTPException) as error:
+            RefundSettlementsService(self.db).settle(
+                refund_id, RefundSettle(account_id=str(self.bank["id"]), settled_on=date.today()))
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.rows("select status from refund_settlements where id=:id", id=refund_id)[0]["status"],
+                         "PENDING")
 
 
 if __name__ == "__main__":

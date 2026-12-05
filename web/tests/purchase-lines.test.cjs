@@ -16,6 +16,8 @@ function loadEditor() {
     "react-router-dom": { Link: "Link" },
     "lucide-react": { Plus: "Plus", Trash2: "Trash2" },
     "../features/taxTotals": { calculateLineTotals: () => ({ subtotal: 0, gstTotal: 0, total: 0 }) },
+    react: { useState: initial => [initial, () => undefined] },
+    "../api": { api: {} },
   };
   vm.runInNewContext(compiled, { exports, require: name => mocks[name] || require(name) });
   return exports.TaxLinesEditor;
@@ -107,7 +109,7 @@ test("sales hide draft products; purchases offer drafts and a new-item option", 
   assert.deepEqual(sale, ["", "tagged", "untagged"]);
   const purchase = render({}, "vendor");
   assert.deepEqual(options(selects(purchase.tree)[0]), ["", "__new__", "tagged", "untagged", "draft"]);
-  assert.match(text(purchase.tree), /Manual lines are not added to stock/);
+  assert.match(text(purchase.tree), /Not added to stock/);
   selects(purchase.tree)[0].props.onChange({ target: { value: "__new__" } });
   assert.equal(purchase.changes[0][0].new_product, true);
   assert.equal(purchase.changes[0][0].product_id, null);
@@ -116,7 +118,7 @@ test("sales hide draft products; purchases offer drafts and a new-item option", 
 test("choosing an existing product clears the new-item flag", () => {
   const purchase = render({ new_product: true, description: "Copper wire" }, "vendor");
   assert.equal(selects(purchase.tree)[0].props.value, "__new__");
-  assert.match(text(purchase.tree), /draft product named after the description/);
+  assert.match(text(purchase.tree), /added to Product Inventory as a draft/);
   selects(purchase.tree)[0].props.onChange({ target: { value: "tagged" } });
   assert.deepEqual([purchase.changes[0][0].product_id, purchase.changes[0][0].new_product, purchase.changes[0][0].rate], ["tagged", false, 100]);
 });
@@ -124,8 +126,8 @@ test("choosing an existing product clears the new-item flag", () => {
 test("purchase form sends the goods-received choice, unticked by default", () => {
   const page = readFileSync(path.join(__dirname, "..", "src", "pages", "PurchasesPage.tsx"), "utf8");
   assert.match(page, /received_now: false,/);
-  assert.match(page, /received_now: form\.received_now && form\.receipt_type !== "SERVICE"/);
-  assert.match(page, /Goods received now/);
+  assert.match(page, /received_now: postToBooks \|\| \(form\.received_now && form\.receipt_type !== "SERVICE"\)/);
+  assert.match(page, /Goods have arrived in the shop/);
 });
 
 function loadDraftMerge() {
@@ -270,10 +272,14 @@ test("product labels can select existing labels and add a new one", async () => 
   const saved = [];
   const editor = editorHarness(undefined, { inventorySaveProduct: async payload => { saved.push(payload); return payload; } },
     { brands: [], categories: [], vendors: [], tags: ["Featured", "Handcrafted"] });
-  const labelSelect = tree => find(tree, node => node.type === "select" && node.props.multiple)[0];
-  assert.deepEqual(options(labelSelect(editor.render())), ["Featured", "Handcrafted"]);
-  labelSelect(editor.render()).props.onChange({ currentTarget: { selectedOptions: [{ value: "Featured" }, { value: "Handcrafted" }] } });
-  const newLabel = find(find(editor.render(), node => node.type === "label" && text(node).startsWith("New label"))[0], node => node.type === "input")[0];
+  const chips = (tree, group) => find(find(tree, node => node.props?.role === "group" && node.props["aria-label"] === group)[0],
+    node => node.type === "label" && node.props.className === "inventory-chip");
+  assert.deepEqual(chips(editor.render(), "Product labels").map(text), ["Featured", "Handcrafted"]);
+  for (const name of ["Featured", "Handcrafted"]) {
+    const chip = chips(editor.render(), "Product labels").find(node => text(node) === name);
+    find(chip, node => node.type === "input")[0].props.onChange({ target: { checked: true } });
+  }
+  const newLabel = find(editor.render(), node => node.type === "input" && node.props["aria-label"] === "New label")[0];
   newLabel.props.onChange({ target: { value: "Seasonal" } });
   find(editor.render(), node => node.type === "button" && text(node) === "Add label")[0].props.onClick();
   await find(editor.render(), node => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
@@ -284,10 +290,11 @@ test("product editor saves multiple categories and a primary category", async ()
   const saved = [];
   const editor = editorHarness(undefined, { inventorySaveProduct: async payload => { saved.push(payload); return payload; } },
     { brands: [], categories: [{ id: "c1", name: "Kitchen" }, { id: "c2", name: "Gifts" }], vendors: [], tags: [] });
-  const field = find(editor.render(), node => node.type === "label" && text(node).startsWith("Additional categories"))[0];
-  find(field, node => node.type === "select")[0].props.onChange({
-    currentTarget: { selectedOptions: [{ value: "c1" }, { value: "c2" }] },
-  });
+  for (const name of ["Kitchen", "Gifts"]) {
+    const group = find(editor.render(), node => node.props?.role === "group" && node.props["aria-label"] === "Additional categories")[0];
+    const chip = find(group, node => node.type === "label" && text(node).startsWith(name))[0];
+    find(chip, node => node.type === "input")[0].props.onChange({ target: { checked: true } });
+  }
   await find(editor.render(), node => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
   assert.equal(saved[0].category_id, "c1");
   assert.deepEqual(Array.from(saved[0].category_ids), ["c1", "c2"]);

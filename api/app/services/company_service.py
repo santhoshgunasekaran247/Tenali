@@ -35,6 +35,8 @@ class CompanyService:
         if payload.storefront_enabled is True and not status["storefront"]["tenant_enabled"] and not status["storefront"]["platform_allowed"]:
             raise HTTPException(403, "Storefront is disabled by Tenali Platform. Contact the platform administrator.")
         values = payload.model_dump()
+        if "gst_registered" not in payload.model_fields_set:
+            values["gst_registered"] = None
         values["id"] = str(company["id"])
         files = FileStore(self.db)
         values["logo_url"] = files.image(values["id"], values["logo_url"])
@@ -64,7 +66,7 @@ class CompanyService:
                 text("""
                 update companies set company_name = :company_name, tenant_slug = :tenant_slug,
                     nickname = :nickname,
-                    address = :address, gst_number = :gst_number, gst_registered = :gst_registered, whatsapp_number = :whatsapp_number, udyam_number = :udyam_number,
+                    address = :address, gst_number = :gst_number, gst_registered = coalesce(cast(:gst_registered as boolean), gst_registered), whatsapp_number = :whatsapp_number, udyam_number = :udyam_number,
                     phone = :phone, email = :email, website = :website, logo_url = :logo_url,
                     social_links = cast(:social_links as jsonb),
                     invoice_settings = cast(:invoice_settings as jsonb),

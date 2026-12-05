@@ -144,12 +144,14 @@ def transfers(limit: int = 100, service: InventoryService = Depends(inventory_se
 
 @router.post("/transfers", status_code=201)
 def create_transfer(payload: StockTransferCreate, service: InventoryService = Depends(inventory_service)):
-    return service.transfer_stock(payload)
+    from app.services.inventory_valuation_transfer import transfer_for_company
+    return transfer_for_company(service, payload)
 
 
 @router.post("/transfers/{transfer_id}/reverse", status_code=201)
 def reverse_transfer(transfer_id: UUID, payload: StockTransferReverse, service: InventoryService = Depends(inventory_service)):
-    return service.reverse_transfer(str(transfer_id), payload.notes)
+    from app.services.inventory_valuation_transfer import reverse_transfer_for_company
+    return reverse_transfer_for_company(service, str(transfer_id), payload.notes)
 
 
 @router.get("/reconciliation/missing-sources")

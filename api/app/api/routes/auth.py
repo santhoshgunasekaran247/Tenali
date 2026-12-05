@@ -13,12 +13,13 @@ from app.core.database import SessionLocal
 from app.services.tenant_auth import TenantAuth
 from app.services.tenant_context import CSRF_COOKIE, SESSION_COOKIE, company_by_slug, host_company,platform_host
 from app.services.tenant_security import Login, MemberCreate, Registration, normalize_domain, token_digest
-from app.services.tenant_security import password_hash,password_matches
+from app.services.tenant_security import password_hash,password_matches,reject_owner_role
 from app.services.federation_settings import public_config
 from app.services.shopper_federation import verified_identity
 from app.services import domain_onboarding
 from app.services.custom_domain_routing import custom_domains_enabled
 from app.services import social_domain_relay
+from app.services import role_permissions
 
 router = APIRouter()
 
@@ -316,15 +317,69 @@ def create_member(payload: MemberCreate, return_team: bool = True, identity=Depe
 
 
 class MemberUpdate(BaseModel):
-    role: str = Field(pattern=r"^(admin|staff|viewer)$")
+    role: str | None = Field(default=None, pattern=r"^[a-z0-9_]{2,40}$")
+    role_id: UUID | None = None
     is_active: bool
     store_ids: list[UUID] | None = Field(default=None, max_length=100)
+    default_store_id: UUID | None = None
     modules: list[Literal["billing", "purchases", "inventory", "receivables", "accounts", "settlements", "reports", "parties", "masters", "orders"]] | None = Field(default=None, max_length=20)
+    _role = field_validator("role")(reject_owner_role)
 
 
 @router.put("/team/{user_id}")
 def update_member(user_id: UUID, payload: MemberUpdate, return_team: bool = True, identity=Depends(administrator), db=Depends(identity_db)):
-    return {"items": TenantAuth(db).update_member(str(identity["company_id"]), str(user_id), payload.role, payload.is_active, str(identity["user_id"]), payload.store_ids, payload.modules, return_team=return_team)}
+    return {"items": TenantAuth(db).update_member(str(identity["company_id"]), str(user_id), payload.role, payload.is_active, str(identity["user_id"]), payload.store_ids, payload.modules, return_team=return_team, role_id=payload.role_id, default_store_id=payload.default_store_id)}
+
+
+class PermissionGrant(BaseModel):
+    view: bool = False
+    create: bool = False
+    update: bool = False
+    delete: bool = False
+
+
+class RolePermissions(BaseModel):
+    permissions: dict[str, PermissionGrant] = Field(max_length=200)
+
+
+class RoleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    description: str = Field(default="", max_length=300)
+    copy_from: UUID | None = None
+
+
+@router.get("/roles")
+def roles(identity=Depends(administrator), db=Depends(identity_db)):
+    return role_permissions.roles_overview(db, str(identity["company_id"]))
+
+
+@router.post("/roles", status_code=201)
+def create_role(payload: RoleCreate, identity=Depends(administrator), db=Depends(identity_db)):
+    company = str(identity["company_id"])
+    role_id = role_permissions.create_role(db, company, payload.name, payload.description,
+                                           str(payload.copy_from) if payload.copy_from else None)
+    TenantAuth(db).audit(company, str(identity["user_id"]), "ROLE_CREATED", role_id, {"name": payload.name})
+    db.commit()
+    return role_permissions.roles_overview(db, company)
+
+
+@router.put("/roles/{role_id}/permissions")
+def save_role_permissions(role_id: UUID, payload: RolePermissions, identity=Depends(administrator), db=Depends(identity_db)):
+    company = str(identity["company_id"])
+    role_permissions.save_permissions(db, company, str(role_id),
+                                      {key: grant.model_dump() for key, grant in payload.permissions.items()})
+    TenantAuth(db).audit(company, str(identity["user_id"]), "ROLE_PERMISSIONS_CHANGED", str(role_id))
+    db.commit()
+    return role_permissions.roles_overview(db, company)
+
+
+@router.delete("/roles/{role_id}")
+def delete_role(role_id: UUID, identity=Depends(administrator), db=Depends(identity_db)):
+    company = str(identity["company_id"])
+    role_permissions.delete_role(db, company, str(role_id))
+    TenantAuth(db).audit(company, str(identity["user_id"]), "ROLE_DELETED", str(role_id))
+    db.commit()
+    return role_permissions.roles_overview(db, company)
 
 
 class DomainInput(BaseModel):

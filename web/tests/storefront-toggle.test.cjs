@@ -14,10 +14,10 @@ function loadGate(auth) {
   const exports = {};
   const mocks = {
     "react/jsx-runtime": { jsx: element, jsxs: element, Fragment },
-    "react-router-dom": { Link: "Link" },
+    "react-router-dom": { Link: "Link", useLocation: () => ({ search: "" }) },
     "../features/auth": { useAuth: () => auth },
   };
-  vm.runInNewContext(compiled, { exports, require: name => mocks[name] || require(name) });
+  vm.runInNewContext(compiled, { exports, URLSearchParams, require: name => mocks[name] || require(name) });
   return exports.StorefrontGate;
 }
 

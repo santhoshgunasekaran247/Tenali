@@ -11,9 +11,9 @@ export function OnlineCustomersPage() {
       <PortalHomeLink />
       <p className="eyebrow">OPERATIONS</p>
       <h1>Online customers</h1>
-      <p>Manage storefront customer accounts separately from your billing customers and vendors.</p>
+      <p>Manage storefront customer accounts separately from your billing customers and suppliers.</p>
     </header>
-    <p><Link className="ops-inline-link" to="/portal/parties">Go to customers and vendors</Link></p>
+    <p><Link className="ops-inline-link" to="/portal/parties">Go to customers and suppliers</Link></p>
     {permitted ? <OnlineCustomerLinks key={user.company_id} /> :
       <p className="ops-error" role="alert">Only owners and administrators can manage online customer accounts.</p>}
   </main>;

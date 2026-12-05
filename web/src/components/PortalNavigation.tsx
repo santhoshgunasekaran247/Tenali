@@ -1,6 +1,6 @@
 import { NavLink, useLocation } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
-import { BarChart3, BriefcaseBusiness, ChevronLeft, ChevronRight, LayoutGrid, Settings, Sparkles, UserRound } from "lucide-react";
+import { BarChart3, BriefcaseBusiness, ChevronLeft, ChevronRight, Landmark, LayoutGrid, Settings, Sparkles, UserRound } from "lucide-react";
 import { useAuth } from "../features/auth";
 import { portalGroups, visiblePortalEntries } from "../features/portalNavigation";
 import { useDismissOutside } from "../features/useDismissOutside";
@@ -22,7 +22,7 @@ export function PortalNavigation({ mobile = false }: { mobile?: boolean }) {
     className={({ isActive }) => isActive ? "portal-nav-active" : undefined}>
     {!entry.group && !mobile ? entry.path === "/portal/dashboard" ? <BarChart3 size={19} aria-hidden="true" /> : <Sparkles size={19} aria-hidden="true" /> : null}
     <span className="portal-nav-label">{entry.label}</span></NavLink>;
-  const icons = { Operations: BriefcaseBusiness, Admin: Settings, "My Workspace": UserRound };
+  const icons = { Operations: BriefcaseBusiness, Accounting: Landmark, Admin: Settings, "My Workspace": UserRound };
   return <div ref={menuRef} role="navigation" className={mobile ? "portal-mobile-links" : `portal-sidebar${expanded ? " portal-sidebar-expanded" : " portal-sidebar-compact"}`} aria-label="Workspace modules" onKeyDown={event => {
     if (!mobile && expanded && event.key === "Escape") { setExpanded(false); setSelectedGroup(null); toggleRef.current?.focus(); }
   }}>
@@ -41,7 +41,9 @@ export function PortalNavigation({ mobile = false }: { mobile?: boolean }) {
           setSelectedGroup(expanded && selectedGroup === group ? null : group);
           setExpanded(true);
         }}>{!mobile ? <Icon size={19} aria-hidden="true" /> : null}<span className="portal-nav-label">{group}</span><ChevronRight aria-hidden="true" size={16} className="portal-group-chevron" /></summary>
-        <div className="portal-group-links">{children.map(link)}</div>
+        <div className="portal-group-links">{children.map((entry, index) => entry.section && entry.section !== children[index - 1]?.section
+          ? [<span key={`section:${entry.section}`} className="portal-nav-section" role="presentation">{entry.section}</span>, link(entry)]
+          : link(entry))}</div>
       </details>;
     })}
   </div>;

@@ -49,9 +49,16 @@ class StorefrontSectionInput(BaseModel):
             "background_color", "text_color", "accent_color",
             "classic_slot",
             "selected_only",
+            "source_label",
         }
         if self.configuration.keys() - allowed_configuration:
             raise ValueError("Section configuration contains unsupported style options")
+        source_label = self.configuration.get("source_label")
+        if source_label is not None:
+            if self.section_type != "products":
+                raise ValueError("Only product sections can show a product label")
+            if not isinstance(source_label, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", source_label):
+                raise ValueError("Choose a valid product label for this section")
         if "selected_only" in self.configuration and not isinstance(self.configuration["selected_only"], bool):
             raise ValueError("Selected-only display must be true or false")
         classic_slot = self.configuration.get("classic_slot")

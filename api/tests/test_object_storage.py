@@ -384,7 +384,10 @@ class StoredFileDatabaseTests(TenantDatabaseCase):
             photo = io.BytesIO()
             Image.new("RGB", (60, 40), (200, 120, 40)).save(photo, format="PNG")
             source = "data:image/png;base64," + base64.b64encode(photo.getvalue()).decode()
-            product = InventoryService(db, self.company).save_product(ProductInput(name="Stored product", image_url=source, image_urls=[source]))
+            from app.schemas.masters import HsnMasterCreate
+            from app.services.masters_service import MastersService
+            MastersService(db).create_hsn(HsnMasterCreate(code="8516", description="Test", gst_rate=18), self.company)
+            product = InventoryService(db, self.company).save_product(ProductInput(name="Stored product", hsn_code="8516", image_url=source, image_urls=[source]))
             self.assertTrue(product["image_url"].startswith(f"/api/public-images/{self.company}/"))
             self.assertEqual(product["image_urls"], product["image_url"])
             original = product["image_originals"][product["image_url"]]
@@ -399,7 +402,7 @@ class StoredFileDatabaseTests(TenantDatabaseCase):
             kept = InventoryService(db, self.company).save_product(ProductInput(
                 name="Stored product", image_url=product["image_url"], image_urls=[product["image_url"]]), str(product["id"]))
             self.assertEqual(kept["image_originals"], {product["image_url"]: original})
-            cleared = InventoryService(db, self.company).save_product(ProductInput(name="Stored product"), str(product["id"]))
+            cleared = InventoryService(db, self.company).save_product(ProductInput(name="Stored product", hsn_code="8516"), str(product["id"]))
             self.assertEqual(cleared["image_originals"], {})
         headers = {"X-Tenant-Slug": self.tenant["user"]["tenant_slug"]}
         downloaded = self.client.get(signature, headers=headers)
@@ -448,7 +451,7 @@ class StoredFileDatabaseTests(TenantDatabaseCase):
         vendor = self.client.post("/parties", json={"party_type": "vendor", "legal_name": "Storage Vendor"}, headers=headers)
         self.assertEqual(vendor.status_code, 201, vendor.text)
         purchase = self.client.post("/purchases", json={"vendor_party_id": vendor.json()["id"], "subtotal": "10",
-            "gst_total": "0", "total": "10", "attachments": [{"file_name": "receipt.png", "mime_type": "image/png",
+            "bill_number": "SUP-STORAGE-1", "gst_total": "0", "total": "10", "attachments": [{"file_name": "receipt.png", "mime_type": "image/png",
                 "data_base64": base64.b64encode(PNG).decode()}]}, headers=headers)
         self.assertEqual(purchase.status_code, 201, purchase.text)
         endpoint = "/documents/purchase/" + purchase.json()["id"]

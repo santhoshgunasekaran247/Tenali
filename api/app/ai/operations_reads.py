@@ -24,7 +24,8 @@ def lookup(db, identity, key, args):
         if args.query:
             from fastapi import HTTPException
             raise HTTPException(422, "Account journal accepts date filters only; use transactions for text search.")
-        return {"items": result["items"], "note": "Bounded journal entries only, no complete totals. Use private account-journal export for the complete selected window."}
+        return {"items": [{**item, "id": item["transaction_id"]} for item in result["items"]],
+                "note": "Bounded payment-account transaction journal, not a double-entry general ledger; no complete totals. A pending refund placeholder has no cash movement. Use private account-journal export for the complete selected window."}
     if key in {"product_details", "variants", "vendor_offers"}:
         source = {"product_details": "products p", "variants": "product_variants r join products p on p.id=r.product_id",
                   "vendor_offers": "vendor_contributions r join products p on p.id=r.product_id join parties v on v.id=r.vendor_id and v.company_id=p.company_id"}[key]

@@ -26,7 +26,8 @@ class DraftUnitTests(unittest.TestCase):
         values = {"vendor_name": "Tiger Glass", "create_vendor_if_missing": True, "product_name": "Glass Tumbler",
                   "quantity": "100", "rate": "10", "hsn": None, "gst_rate": "5", "price_includes_gst": True,
                   "selling_price": "15", "store_name": "Main Store", "purchase_date": "2026-11-12",
-                  "payment_mode": "cash", "account_name": "Main Account", "fully_paid": True, "received_now": True}
+                  "payment_mode": "cash", "account_name": "Main Account", "fully_paid": True, "received_now": True,
+                  "bill_number": "SUP-1001"}
         db = Mock()
         db.info = {"tenant_context": {"role": "owner", "modules": None, "store_ids": None}}
         with self.assertRaises(HTTPException) as error:
@@ -37,7 +38,8 @@ class DraftUnitTests(unittest.TestCase):
         self.assertEqual(len(ACTIONS), 46)
         self.assertEqual({key for key, action in ACTIONS.items() if action.high_impact},
                          {"invoice_cancel", "purchase_cancel", "product_delete", "transaction_delete",
-                          "account_transaction_reverse", "stock_transfer_reverse", "product_merge", "receivable_status"})
+                          "account_transaction_reverse", "stock_transfer_reverse", "product_merge", "receivable_status",
+                          "refund_settle"})
         self.assertTrue({"party_create", "party_update", "product_create", "product_update", "purchase_bundle_create"} <= set(ACTIONS))
         for action in ("delete", "company_update", "period_reopen", "workspace_reset"):
             with self.assertRaises(ValidationError):
@@ -317,7 +319,7 @@ class DraftDatabaseTests(TenantDatabaseCase):
                     draft=DraftProposal(action="party_create", target_id=None, payload_json='{"legal_name":"Example"}'))
             with patch("app.ai.service.OpenAIProvider.respond", side_effect=respond):
                 result = assistant.send(conversation["id"], MessageCreate(content="Draft Example", client_key=uuid4()))
-            self.assertEqual(result["items"][0]["error_code"], "draft_rejected")
+            self.assertEqual(result["items"][0]["error_code"], "draft_not_permitted")
             self.assertEqual(DraftService(assistant).list(conversation["id"])["items"], [])
             self.assertEqual(assistant.usage()["personal"]["tokens"], 75)
 

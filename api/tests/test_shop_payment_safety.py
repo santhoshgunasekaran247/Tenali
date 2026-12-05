@@ -35,7 +35,8 @@ class RefundSafetyTests(unittest.TestCase):
                 result.first.return_value = (1,) if duplicate else None
             return result
         db.execute.side_effect = execute
-        with patch.object(shop_orders_service, "_order", return_value=order or self.order), \
+        with patch("app.services.period_lock_service.lock_period_for_write"), \
+             patch.object(shop_orders_service, "_order", return_value=order or self.order), \
              patch.object(shop_orders_service, "_order_out", return_value={"status": "refunded"}), \
              patch.object(shop_orders_service, "assert_period_open"):
             try:
@@ -117,20 +118,64 @@ class RefundSafetyTests(unittest.TestCase):
 
 
 class LateCaptureTests(unittest.TestCase):
+    def test_verification_runs_before_period_lock_and_changed_payment_details_are_rejected(self):
+        row = {"status": "awaiting_payment", "payment_method": "prepaid", "razorpay_order_id": "order_123",
+               "razorpay_payment_id": None, "credentials": "encrypted", "total_paise": 12500}
+        for field, value in (("payment_method", "cod"), ("razorpay_order_id", "order_other"),
+                             ("credentials", "new_credentials"), ("total_paise", 12000)):
+            with self.subTest(field=field):
+                db = Mock()
+                db.execute.return_value.mappings.return_value.first.side_effect = [row, {**row, field: value}]
+                events = []
+                with patch("app.services.period_lock_service.lock_period_for_write",
+                           side_effect=lambda *args: events.append("lock")), \
+                     patch.object(shop_checkout, "_payment_credentials",
+                                  side_effect=["encrypted", value if field == "credentials" else "encrypted"]), \
+                     patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
+                     patch.object(shop_checkout.providers, "captured_payment",
+                                  side_effect=lambda *args: events.append("verified")), \
+                     patch.object(shop_orders_service, "post_prepaid_advance") as advance:
+                    with self.assertRaises(HTTPException) as error:
+                        shop_checkout.confirm_payment(db, Mock(), "company", "order", "pay_123")
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertEqual(events, ["verified", "lock"])
+                advance.assert_not_called()
+                db.commit.assert_not_called()
+
+    def test_capture_completed_during_verification_is_not_posted_twice(self):
+        row = {"status": "awaiting_payment", "payment_method": "prepaid", "razorpay_order_id": "order_123",
+               "razorpay_payment_id": None, "credentials": "encrypted", "total_paise": 12500}
+        db = Mock()
+        db.execute.return_value.mappings.return_value.first.side_effect = [
+            row, {**row, "status": "paid", "razorpay_payment_id": "pay_123"}]
+        with patch("app.services.period_lock_service.lock_period_for_write"), \
+             patch.object(shop_checkout, "_payment_credentials", return_value="encrypted"), \
+             patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
+             patch.object(shop_checkout.providers, "captured_payment"), \
+             patch.object(shop_orders_service, "post_prepaid_advance") as advance, \
+             patch.object(shop_checkout, "public_order", side_effect=lambda value: value):
+            result = shop_checkout.confirm_payment(db, Mock(), "company", "order", "pay_123")
+        self.assertEqual(result["razorpay_payment_id"], "pay_123")
+        advance.assert_not_called()
+        db.commit.assert_not_called()
+
     def test_cancelled_and_expired_capture_is_verified_before_recording_for_review(self):
         for status in ("cancelled", "expired"):
             with self.subTest(status=status):
                 row = {"status": status, "payment_method": "prepaid", "razorpay_order_id": "order_123", "items": [],
                        "razorpay_payment_id": None, "credentials": "encrypted", "total_paise": 12500}
                 db = Mock()
-                db.execute.return_value.mappings.return_value.first.return_value = row
+                db.execute.return_value.mappings.return_value.first.side_effect = [
+                    row, row, {**row, "status": "fulfilment_review", "razorpay_payment_id": "pay_123"}]
                 db.execute.return_value.mappings.return_value.one.return_value = {
                     **row, "status": "fulfilment_review", "razorpay_payment_id": "pay_123"}
-                with patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
+                with patch("app.services.period_lock_service.lock_period_for_write"), \
+                     patch.object(shop_checkout, "_payment_credentials", return_value="encrypted"), \
+                     patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
                      patch.object(shop_checkout.providers, "captured_payment") as capture, \
                      patch.object(shop_orders_service, "post_prepaid_advance") as advance, \
                      patch.object(shop_checkout, "public_order", side_effect=lambda value: value):
-                    result = shop_checkout.confirm_payment(db, "company", "order", "pay_123")
+                    result = shop_checkout.confirm_payment(db, Mock(), "company", "order", "pay_123")
                 capture.assert_called_once_with({}, "order_123", "pay_123", 12500)
                 self.assertEqual(result["status"], "fulfilment_review")
                 update = next(call for call in db.execute.call_args_list if "update shop_orders set" in str(call.args[0]))
@@ -148,11 +193,13 @@ class LateCaptureTests(unittest.TestCase):
         db = Mock()
         db.execute.return_value.mappings.return_value.first.return_value = row
         db.execute.return_value.mappings.return_value.one.return_value = {**row, "status": "fulfilment_review"}
-        with patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
+        with patch("app.services.period_lock_service.lock_period_for_write"), \
+             patch.object(shop_checkout, "_payment_credentials", return_value="encrypted"), \
+             patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
              patch.object(shop_checkout.providers, "captured_payment"), \
              patch.object(shop_orders_service, "post_prepaid_advance"), \
              patch.object(shop_checkout, "public_order", side_effect=lambda value: value):
-            shop_checkout.confirm_payment(db, "company", "order", "pay_123")
+            shop_checkout.confirm_payment(db, Mock(), "company", "order", "pay_123")
         statements = db.execute.call_args_list
         locks = [call.args[1]["id"] for call in statements if "from products" in str(call.args[0])]
         self.assertEqual(locks, ["a", "b"])
@@ -164,13 +211,15 @@ class LateCaptureTests(unittest.TestCase):
                "razorpay_payment_id": "pay_123", "credentials": "encrypted", "total_paise": 12500}
         db = Mock()
         db.execute.return_value.mappings.return_value.first.return_value = row
-        with patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
+        with patch("app.services.period_lock_service.lock_period_for_write"), \
+             patch.object(shop_checkout, "_payment_credentials", return_value="encrypted"), \
+             patch.object(shop_checkout.providers, "decrypt_credentials", return_value={}), \
              patch.object(shop_checkout.providers, "captured_payment"), \
              patch.object(shop_orders_service, "post_prepaid_advance") as advance, \
              patch.object(shop_checkout, "public_order", side_effect=lambda value: value):
-            self.assertEqual(shop_checkout.confirm_payment(db, "company", "order", "pay_123")["status"], "fulfilment_review")
+            self.assertEqual(shop_checkout.confirm_payment(db, Mock(), "company", "order", "pay_123")["status"], "fulfilment_review")
             with self.assertRaises(HTTPException) as error:
-                shop_checkout.confirm_payment(db, "company", "order", "pay_other")
+                shop_checkout.confirm_payment(db, Mock(), "company", "order", "pay_other")
         self.assertEqual(error.exception.status_code, 409)
         advance.assert_not_called()
         db.commit.assert_not_called()

@@ -2,14 +2,25 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from app.schemas.billing import InvoiceLineCreate
 from app.schemas.common import SubmissionKey
 from app.schemas.documents import AttachmentCreate, MAX_ATTACHMENTS
 from app.schemas.money import Money, PositiveMoney
+
+
+class PurchaseGstReview(BaseModel):
+    """User-entered whole-document classification, not a tax eligibility determination."""
+
+    model_config = ConfigDict(extra="forbid")
+    treatment: Literal["recoverable_input_tax", "nonrecoverable_cost"]
+    cgst: Money
+    sgst: Money
+    igst: Money
 
 
 class PurchaseCreate(BaseModel):
@@ -32,6 +43,18 @@ class PurchaseCreate(BaseModel):
     received_now: bool = False
     lines: list[InvoiceLineCreate] = Field(default_factory=list, max_length=200)
     attachments: list[AttachmentCreate] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
+    gst_review: PurchaseGstReview | None = None
+    purchase_gl_service_attestation: bool | None = Field(default=None, strict=True)
+
+    @model_serializer(mode="wrap")
+    def serialize_purchase(self, handler):
+        data = handler(self)
+        # Preserve the hashes of requests made before this optional field existed.
+        if self.gst_review is None:
+            data.pop("gst_review", None)
+        if self.purchase_gl_service_attestation is None:
+            data.pop("purchase_gl_service_attestation", None)
+        return data
 
 
 class PurchaseOut(BaseModel):
@@ -62,6 +85,20 @@ class PurchaseOut(BaseModel):
     status: str
     created_at: datetime
     line_items: list[dict] = Field(default_factory=list)
+    gst_review: PurchaseGstReview | None = None
+    purchase_gl_voucher_id: UUID | None = None
+    test_purchase_gst_voucher_id: UUID | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_purchase(self, handler):
+        data = handler(self)
+        if self.gst_review is None:
+            data.pop("gst_review", None)
+        if self.purchase_gl_voucher_id is None:
+            data.pop("purchase_gl_voucher_id", None)
+        if self.test_purchase_gst_voucher_id is None:
+            data.pop("test_purchase_gst_voucher_id", None)
+        return data
 
 
 class PurchaseListResponse(BaseModel):
@@ -91,6 +128,10 @@ class PurchasePaymentOut(BaseModel):
     payment_date: date
     notes: str | None = None
     created_at: datetime
+    reversed_at: datetime | None = None
+    reversal_date: date | None = None
+    test_gst_transaction_id: UUID | None = None
+    account_name: str | None = None
 
 
 class PurchasePaymentListResponse(BaseModel):

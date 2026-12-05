@@ -16,7 +16,7 @@ import { storefrontText } from "../features/catalog/storefrontText";
 import { Package } from "lucide-react";
 import { useAuth } from "../features/auth";
 import { useCheckoutAvailability } from "../features/useCheckoutAvailability";
-import { hasStorefrontLinkOverride, storefrontLink, storefrontSectionId } from "../features/catalog/storefrontLinks";
+import { hasStorefrontLinkOverride, sectionLabelCode, sectionViewAllHref, storefrontLink, storefrontSectionId } from "../features/catalog/storefrontLinks";
 import { prioritizedItems, storefrontSectionStyle } from "../features/catalog/classicStorefront";
 
 type StorefrontPreviewMessage = {
@@ -218,8 +218,8 @@ export function HomePage() {
               <h2>{slot ? nativeTitle(prefix) : section.title}</h2>
               {slot ? <p>{text(`${prefix}_description`)}</p> : section.description ? <p>{section.description}</p> : null}
               {section.image_url ? <img className="storefront-section-image" src={toAssetUrl(section.image_url)} alt="" loading="lazy" /> : null}
-              {hasStorefrontLinkOverride(data.company, "section.view_all", section.section_key) ?
-                <Link className="link" {...link("section.view_all", section.section_type === "brands" ? "/brand?view=brands" : "/brand?category=all", "View all", section.section_key)} /> : null}
+              {hasStorefrontLinkOverride(data.company, "section.view_all", section.section_key) || sectionLabelCode(section) ?
+                <Link className="link" {...link("section.view_all", sectionViewAllHref(section), "View all", section.section_key)} /> : null}
             </div>
             {section.section_type === "products" ? (
               <>

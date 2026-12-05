@@ -1,0 +1,98 @@
+"""Unverified draft: extend the inventory quarantine to restricted login sessions."""
+from alembic import op
+
+revision = "100_inventory_quarantine_fence"
+down_revision = "099_test_inventory_writer_fence"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.execute("""
+        create function public.test_inventory_restricted_session() returns boolean
+        language sql stable set search_path=pg_catalog,public,pg_temp as $$
+            select session_user='tenali_runtime'
+                or current_setting('role',true)='tenali_runtime'
+                or not pg_has_role(session_user,
+                    (select relowner from pg_class where oid='public.test_inventory_writer_fences'::regclass),
+                    'MEMBER')
+        $$;
+        revoke all on function public.test_inventory_restricted_session() from public,tenali_runtime;
+
+        create or replace function public.test_inventory_writer_statement() returns trigger
+        language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $$
+        declare tenant uuid; account uuid;
+        begin
+            if public.test_inventory_restricted_session() is not true then return null; end if;
+            if current_setting('transaction_isolation') <> 'read committed' then
+                raise exception 'Inventory fence requires READ COMMITTED isolation' using errcode='23514';
+            end if;
+            tenant := public.tenali_current_company();
+            if tenant is null then raise exception 'Tenant context required for inventory fence' using errcode='42501'; end if;
+            perform pg_advisory_xact_lock(hashtextextended('gl-period:' || tenant::text,0));
+            account := public.test_inventory_fenced_account(tenant);
+            if account is not null and TG_TABLE_NAME in
+                ('stock_balances','stock_movements','inventory_valuation_requests','inventory_valuation_events') then
+                raise exception 'Test inventory is quarantined: stock and valuation writes are unavailable'
+                    using errcode='23514';
+            end if;
+            return null;
+        end $$;
+
+        create or replace function public.test_inventory_tenant_row() returns trigger
+        language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $$
+        declare tenant uuid;
+        begin
+            if public.test_inventory_restricted_session() is not true then
+                if TG_OP='DELETE' then return OLD; end if;
+                return NEW;
+            end if;
+            tenant := public.tenali_current_company();
+            if tenant is null
+               or (TG_OP<>'INSERT' and OLD.company_id is distinct from tenant)
+               or (TG_OP<>'DELETE' and NEW.company_id is distinct from tenant) then
+                raise exception 'Inventory writer tenant context mismatch' using errcode='42501';
+            end if;
+            if TG_OP='DELETE' then return OLD; end if;
+            return NEW;
+        end $$;
+
+        create or replace function public.test_inventory_ledger_row() returns trigger
+        language plpgsql security definer set search_path=pg_catalog,public,pg_temp as $$
+        declare tenant uuid; account uuid; item jsonb; voucher uuid;
+        begin
+            if public.test_inventory_restricted_session() is not true then
+                if TG_OP='DELETE' then return OLD; end if;
+                return NEW;
+            end if;
+            tenant := public.tenali_current_company();
+            account := public.test_inventory_fenced_account(tenant);
+            if account is null then
+                if TG_OP='DELETE' then return OLD; end if;
+                return NEW;
+            end if;
+            if TG_TABLE_NAME='gl_accounts' then
+                if TG_OP<>'INSERT' and OLD.company_id=tenant and OLD.id=account then
+                    raise exception 'Quarantined inventory account cannot be changed' using errcode='23514';
+                end if;
+            elsif TG_TABLE_NAME='gl_lines' then
+                item := case when TG_OP='DELETE' then to_jsonb(OLD) else to_jsonb(NEW) end;
+                if ((item->>'company_id')::uuid=tenant and (item->>'account_id')::uuid=account)
+                   or (TG_OP='UPDATE' and OLD.company_id=tenant and OLD.account_id=account) then
+                    raise exception 'Quarantined inventory account cannot receive ledger lines' using errcode='23514';
+                end if;
+            elsif TG_TABLE_NAME='gl_vouchers' and TG_OP<>'INSERT' then
+                voucher := OLD.id;
+                if OLD.company_id=tenant and exists(select 1 from public.gl_lines
+                    where company_id=tenant and voucher_id=voucher and account_id=account) then
+                    raise exception 'Quarantined inventory voucher cannot be changed' using errcode='23514';
+                end if;
+            end if;
+            if TG_OP='DELETE' then return OLD; end if;
+            return NEW;
+        end $$;
+    """)
+
+
+def downgrade():
+    raise NotImplementedError("Restoring a bypassable inventory quarantine is unsafe")

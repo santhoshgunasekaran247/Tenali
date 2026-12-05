@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -68,6 +69,48 @@ Exports private; GST reconcile isn't filing/ITC eligibility.
 """
 MAX_CONTEXT_BYTES = 15000
 MAX_REFERENCE_LOOKUPS = 4
+
+
+def compact_contract_fields(data):
+    """Share repeated field sequences without dropping any offered fields."""
+    contracts = data["draft_contracts"]
+    groups = {}
+    for index in range(8):
+        counts = Counter()
+        for contract in contracts.values():
+            fields = contract["fields"].split(",")
+            sequences = set()
+            for start in range(len(fields)):
+                for end in range(start + 2, len(fields) + 1):
+                    sequence = fields[start:end]
+                    if any(field.startswith("@") for field in sequence):
+                        break
+                    sequences.add(",".join(sequence))
+            counts.update(sorted(sequences))
+        if not counts:
+            break
+        sequence, count = max(counts.items(),
+                              key=lambda item: ((len(item[0]) - 2) * (item[1] - 1), item[0]))
+        if count < 2 or (len(sequence) - 2) * (count - 1) <= 16:
+            break
+        token = f"@{index}"
+        groups[token] = sequence
+        parts = sequence.split(",")
+        for contract in contracts.values():
+            fields = contract["fields"].split(",")
+            result = []
+            position = 0
+            while position < len(fields):
+                if fields[position:position + len(parts)] == parts:
+                    result.append(token)
+                    position += len(parts)
+                else:
+                    result.append(fields[position])
+                    position += 1
+            contract["fields"] = ",".join(result)
+    if groups:
+        data["field_groups"] = groups
+        data["field_groups_rule"] = "In contract fields, expand each @ token using field_groups."
 
 
 def is_app_help_request(content: str) -> bool:
@@ -422,7 +465,8 @@ class AssistantService:
         for item in actions:
             full_replacement = item["key"] in {"product_update", "variant_update", "offer_update", "brand_update", "category_update"}
             contract = {
-                "fields": ",".join(key for key in ACTIONS[item["key"]].schema.model_fields if key not in {"idempotency_key", "attachments"}),
+                "fields": ",".join(key for key, field in ACTIONS[item["key"]].schema.model_fields.items()
+                                   if key not in {"idempotency_key", "attachments"} and not field.exclude),
             }
             schema = workflow_schema(item["key"])
             choices = {key: value for key, value in enum_sets[item["key"]].items() if key not in shared_choices}
@@ -450,6 +494,8 @@ class AssistantService:
                 "available_draft_actions": offered, "draft_contracts": contracts, "choices": shared_choices,
                 "preferences": [dict(row) for row in preferences], "existing_drafts": [], "recent_messages": [],
                 "history_window": "Partial."}
+        if actions and len((SYSTEM + json.dumps(data, ensure_ascii=True, separators=(",", ":"))).encode()) > max_bytes:
+            compact_contract_fields(data)
         # Preserve the current task before optional completed workflows/drafts consume the budget.
         selected_history = {}
         recent_users = [index for index, row in enumerate(history) if row["role"] == "user"][:3]

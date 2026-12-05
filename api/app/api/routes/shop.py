@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.api.routes.auth import PasswordChange, administrator, identity_db
-from app.core.database import SessionLocal, get_db
+from app.core.database import SessionLocal, get_db, scoped_session
 from app.schemas.checkout import (CheckoutInput, CheckoutSettingsInput, CodDecision, CodSettlementInput, CollectInput, DispatchInput,
                                   EnquiryInput, EnquiryUpdate, FulfilmentResolutionInput, OrderCancel, PackageInput, PaymentConfirmation, ShipmentReconcile, ShopperRegistration)
 from app.services import checkout_providers as providers
@@ -20,7 +20,7 @@ from app.services import shopper_federation as federation
 from app.services.customer_contacts import normalize_phone
 from app.services.federation_settings import public_config
 from app.services.customer_security import SHOP_COOKIE, SHOP_CSRF, check_write, ensure_csrf, expiry, set_cookies, shopper_identity, storefront_company
-from app.services.shop_checkout import ORDER_COLUMNS, checkout_availability, confirm_payment, create_order, create_shipment, quote_order, reconcile_payment, reconcile_shipment, release_shipment, settings_for, sync_tracking
+from app.services.shop_checkout import ORDER_COLUMNS, checkout_availability, checkout_policy, confirm_payment, create_order, create_shipment, quote_order, reconcile_payment, reconcile_shipment, release_shipment, sync_tracking
 from app.services.storefront_access import ensure_storefront_enabled
 from app.services.tenant_auth import TenantAuth
 from app.services.tenant_context import company_by_slug, host_company, platform_host
@@ -53,7 +53,7 @@ def customer(request: Request, company=Depends(store), db=Depends(identity_db)):
 
 
 def shop_db(company=Depends(store), identity=Depends(customer)):
-    with SessionLocal() as db:
+    with scoped_session(SessionLocal) as db:
         db.info["tenant_context"] = {"company_id": str(company["id"]), "user_id": None}
         yield db
 
@@ -154,13 +154,13 @@ def password(payload: PasswordChange, request: Request, company=Depends(store), 
 
 
 def public_db(company=Depends(store)):
-    with SessionLocal() as db:
+    with scoped_session(SessionLocal) as db:
         db.info["tenant_context"] = {"company_id": str(company["id"]), "user_id": None}
         yield db
 
 
 @router.get("/availability")
-def availability(company=Depends(open_store), db=Depends(identity_db)):
+def availability(company=Depends(open_store), db=Depends(public_db)):
     settings = db.execute(text("""select enabled,shipping_paise,prepaid_enabled,cod_enabled,cod_limit,pickup_enabled
         from checkout_settings where company_id=:company"""), {"company": company["id"]}).mappings().first()
     pickup_stores = [dict(row) for row in db.execute(text("""select id,code,name,address,pincode,whatsapp_number from stores
@@ -190,8 +190,8 @@ def enquire(payload: EnquiryInput, request: Request, company=Depends(enquiries_o
 
 
 @router.post("/quote")
-def quote(payload: CheckoutInput, company=Depends(open_store), identity=Depends(customer), db=Depends(shop_db), privileged=Depends(identity_db)):
-    settings = settings_for(privileged, str(company["id"]))
+def quote(payload: CheckoutInput, company=Depends(open_store), identity=Depends(customer), db=Depends(shop_db)):
+    settings = checkout_policy(db, str(company["id"]), require_enabled=True)
     result = quote_order(db, settings, str(company["id"]), payload)
     db.rollback()
     return {"items": result["items"], "subtotal_paise": result["subtotal_paise"], "shipping_paise": result["shipping_paise"],
@@ -223,14 +223,17 @@ def order_status(order_id: UUID, company=Depends(store), identity=Depends(custom
 
 
 @router.post("/orders/{order_id}/confirm")
-def confirm(order_id: UUID, payload: PaymentConfirmation, company=Depends(store), identity=Depends(customer), db=Depends(shop_db)):
+def confirm(order_id: UUID, payload: PaymentConfirmation, company=Depends(store), identity=Depends(customer),
+            db=Depends(shop_db), privileged=Depends(identity_db)):
     row = db.execute(text("select razorpay_order_id from shop_orders where company_id=:company and shopper_id=:shopper and id=:id"),
                      {"company": company["id"], "shopper": identity["id"], "id": order_id}).scalar_one_or_none()
     if not row:
         raise HTTPException(404, "Order not found")
     if row != payload.razorpay_order_id:
         raise HTTPException(400, "Payment does not belong to this order")
-    return confirm_payment(db, str(company["id"]), str(order_id), payload.razorpay_payment_id, payload.razorpay_signature)
+    return confirm_payment(db, privileged, str(company["id"]), str(order_id), payload.razorpay_payment_id,
+                           payload.razorpay_signature, shopper_id=str(identity["id"]),
+                           expected_order_id=payload.razorpay_order_id)
 
 
 @router.post("/webhooks/razorpay/{slug}")
@@ -262,19 +265,21 @@ async def webhook(slug: str, request: Request, db=Depends(identity_db)):
     providers.verify_signature(credentials["razorpay_webhook_secret"], bytes(body), request.headers.get("X-Razorpay-Signature", ""))
     if event.get("event") != "payment.captured":
         return {"received": True}
-    with SessionLocal() as scoped:
+    with scoped_session(SessionLocal) as scoped:
         scoped.info["tenant_context"] = {"company_id": str(company["id"]), "user_id": None}
-        result = confirm_payment(scoped, str(company["id"]), str(row["id"]), payment_id)
+        result = confirm_payment(scoped, db, str(company["id"]), str(row["id"]), payment_id,
+                                 expected_provider=(provider_order_id, row["credentials"]))
     return {"received": True, "status": result["status"]}
 
 
 @router.post("/orders/{order_id}/reconcile-payment")
-def shopper_reconcile_payment(order_id: UUID, company=Depends(store), identity=Depends(customer), db=Depends(shop_db)):
+def shopper_reconcile_payment(order_id: UUID, company=Depends(store), identity=Depends(customer),
+                              db=Depends(shop_db), privileged=Depends(identity_db)):
     owned = db.execute(text("select id from shop_orders where company_id=:company and shopper_id=:shopper and id=:id"),
                        {"company": company["id"], "shopper": identity["id"], "id": order_id}).first()
     if not owned:
         raise HTTPException(404, "Order not found")
-    return reconcile_payment(db, str(company["id"]), str(order_id))
+    return reconcile_payment(db, privileged, str(company["id"]), str(order_id), shopper_id=str(identity["id"]))
 
 
 POLICY_FIELDS = ["prepaid_enabled", "shipping_sac", "shipping_gst_rate", "cod_enabled", "cod_limit", "cod_approval_hours", "cod_overdue_days",
@@ -468,5 +473,6 @@ def release(order_id: UUID, identity=Depends(administrator), db=Depends(get_db))
 
 
 @admin_router.post("/orders/{order_id}/reconcile-payment")
-def staff_reconcile_payment(order_id: UUID, identity=Depends(administrator), db=Depends(get_db)):
-    return reconcile_payment(db, str(identity["company_id"]), str(order_id))
+def staff_reconcile_payment(order_id: UUID, identity=Depends(administrator), db=Depends(get_db),
+                            privileged=Depends(identity_db)):
+    return reconcile_payment(db, privileged, str(identity["company_id"]), str(order_id))

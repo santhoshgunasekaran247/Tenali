@@ -7,12 +7,26 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import text
 
 
+def _request_json(payload) -> str:
+    # Preserve pre-integration invoice submission hashes when the new field is absent.
+    exclude = {"sales_gl_service_attestation"} if (
+        hasattr(payload, "sales_gl_service_attestation")
+        and payload.sales_gl_service_attestation is None
+    ) else set()
+    return payload.model_dump_json(exclude=exclude)
+
+
+def request_body(payload) -> str:
+    """The exact text whose SHA-256 is the request hash."""
+    return _request_json(payload)
+
+
 def request_hash(payload) -> str:
-    return hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+    return hashlib.sha256(request_body(payload).encode()).hexdigest()
 
 
 def legacy_money_request_hash(payload) -> str:
-    values = json.loads(payload.model_dump_json())
+    values = json.loads(_request_json(payload))
     for field in ("subtotal", "gst_total", "total", "amount_received", "amount_paid", "amount"):
         value = getattr(payload, field, None)
         if isinstance(value, Decimal):

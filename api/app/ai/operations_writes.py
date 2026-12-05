@@ -78,6 +78,10 @@ def preview(db, company, action, target, values):
         result["account_changes"] = [{"account_id": account, "change": str(Decimal(values["amount"]) * sign)}
                                      for account, sign in ((source, -1), (destination, 1)) if account]
         result["ledger_effect"] = "Manual entry only; does not settle invoices, purchases or borrowings."
+        from app.services import cash_gl
+        if cash_gl.locked_active(db, company):
+            result["cash_ledger"] = cash_gl.preview(db, company, AccountTransactionCreate.model_validate(values))
+            result["ledger_effect"] = "A linked cash ledger voucher will be posted; invoices, purchases and borrowings are not settled."
     elif action == "account_transaction_reverse":
         original = record(db, company, "account_transactions", target)
         if original["reversal_of_transaction_id"] or db.execute(text("""select 1 from account_transactions
@@ -128,6 +132,9 @@ def preview(db, company, action, target, values):
         if values["create_account_transaction"]:
             if not values["account_id"]:
                 raise HTTPException(422, "Choose an account when posting the linked account transaction.")
+        from app.services import borrowing_gl
+        if borrowing_gl.active(db, company) and (not values["account_id"] or not values["create_account_transaction"]):
+            raise HTTPException(422, "Your books are on, so a loan entry must say which bank or cash account the money moved through.")
         direction = values["direction"]
         amount = Decimal(values["amount"])
         outstanding = available_repayment(db, company, values["party_id"], date.fromisoformat(values["transaction_date"]), direction)
@@ -158,11 +165,14 @@ def preview(db, company, action, target, values):
         when = date.fromisoformat(values["settled_on"])
         if not original["transaction_date"] <= when <= date.today():
             raise HTTPException(422, "Refund date must be between the original payment date and today.")
+        if when < reversal["transaction_date"]:
+            raise HTTPException(422, "Refund date cannot be before the cancellation date.")
         assert_period_open(db, company, reversal["transaction_date"], "Settling a refund")
+        assert_period_open(db, company, when, "Settling a refund")
         result.update(amount=str(settlement["amount"]), direction=settlement["direction"],
                       existing_transaction_id=str(reversal["id"]), previous_account_id=str(reversal["from_account_id"] or reversal["to_account_id"]),
                       previous_date=str(reversal["transaction_date"]),
-                      ledger_effect="Updates the existing pending reversal's account/date/mode. No additional transaction is inserted.")
+                      ledger_effect="Records a full refund already transferred using the existing pending reversal. This action does not transfer money or insert an additional transaction.")
     elif action == "receivable_create":
         if values["invoice_id"]:
             from app.services.collection_ledger import lock_invoice_receivables
@@ -331,11 +341,12 @@ def preview(db, company, action, target, values):
     else:
         raise ValueError(f"No Operations preview for {action}")
     if ACTIONS[action].high_impact:
-        result["confirm_text"] = f"CONFIRM {action.upper()} {target}"
+        result["confirm_text"] = (f"REFUND ALREADY TRANSFERRED {target}" if action == "refund_settle"
+                                  else f"CONFIRM {action.upper()} {target}")
     return result
 
 
-def apply(db, company, action, target, values):
+def apply(db, company, action, target, values, key=None):
     accounts, collections, inventory = AccountsService(db), CollectionsService(db), InventoryService(db, company)
     if action == "account_create":
         return accounts.create_account(company, AccountCreate.model_validate(values), commit=False)
@@ -347,7 +358,8 @@ def apply(db, company, action, target, values):
         result = accounts.reverse_transaction(target, company, TransactionReverseCreate.model_validate(values), commit=False)
         return {"id": result["reversal_transaction"]["id"], "reversal_of_transaction_id": target}
     if action == "borrowing_create":
-        return SettlementsService(db).create_borrowing(company, BorrowingEntryCreate.model_validate(values), commit=False)
+        return SettlementsService(db).create_borrowing(
+            company, BorrowingEntryCreate.model_validate({**values, "idempotency_key": key}), commit=False)
     if action == "refund_settle":
         return RefundSettlementsService(db).settle(target, RefundSettle.model_validate(values), commit=False)
     if action == "receivable_create":
@@ -387,6 +399,9 @@ def apply(db, company, action, target, values):
         inventory.remind(target, ReorderReminder.model_validate(values), commit=False)
         return {"id": values["variant_id"] or target}
     if action == "stock_transfer_reverse":
+        from app.services.inventory_valuation_transfer import is_test_inventory_fenced, reverse_transfer_with_valuation
+        if is_test_inventory_fenced(db, company):
+            return reverse_transfer_with_valuation(inventory, target, values["notes"])
         return inventory.reverse_transfer(target, values["notes"], commit=False)
     if action == "movement_attribute":
         return inventory.attribute_external_source(target, ExternalMovementSource.model_validate(values), commit=False)

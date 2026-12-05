@@ -25,6 +25,7 @@ FIELDS = {
     "products": ("id", "name", "sku", "description", "brand", "brand_description", "categories",
                  "hsn_code", "hsn_description", "gst_rate", "vendor", "image_url", "image_file", "image_background",
                  "labels", "selling_price", "discount_percent", "pricing_mode", "is_active", "catalog_visible",
+                 "inventory_purpose",
                  "brand_image_url", "brand_image_file", "category_image_url", "category_image_file",
                  "record_type", "parent_product_id", "parent_sku", "variant_name", "size", "colour", *OFFER_FIELDS),
     "variants": ("id", "product_id", "variant_name", "sku", "size", "colour", "selling_price",
@@ -35,7 +36,16 @@ FIELDS = {
     "brands": ("id", "name", "description", "is_active", "image_url", "image_file"),
     "categories": ("id", "name", "description", "is_active", "image_url", "image_file"),
     "images": ("id", "entity", "image_url", "image_file", "image_background"),
+    "purchases": ("id", "supplier", "supplier_gstin", "bill_number", "purchase_date", "due_date", "store",
+                  "product", "variant", "hsn_code", "hsn_description", "gst_rate", "quantity", "rate",
+                  "price_includes_gst", "selling_price", "gst_treatment", "cgst", "sgst", "igst", "bill_total",
+                  "amount_paid", "paid_from", "payment_mode", "reference", "notes"),
 }
+# Columns that describe the whole supplier bill; item columns may differ from row to row.
+PURCHASE_BILL_FIELDS = ("supplier", "supplier_gstin", "bill_number", "purchase_date", "due_date", "store",
+                        "gst_treatment", "cgst", "sgst", "igst", "bill_total", "amount_paid", "paid_from",
+                        "payment_mode", "reference", "notes")
+AUTOFILL_KINDS = {"products", "purchases"}
 SAMPLES = {
     "products": {"name": "Sample product", "brand": "Sample brand", "categories": "Home|Gifts",
                  "hsn_code": "1234", "hsn_description": "Sample goods", "gst_rate": 18,
@@ -46,6 +56,9 @@ SAMPLES = {
     "brands": {"name": "Sample brand", "description": "Example description", "is_active": True},
     "categories": {"name": "Home", "description": "Example category", "is_active": True},
     "images": {"id": "Paste a record ID", "entity": "product", "image_file": "photo.png", "image_background": "white"},
+    "purchases": {"supplier": "Sample supplier", "bill_number": "INV-1001", "purchase_date": "2025-04-15",
+                  "store": "Main store", "product": "Sample product", "hsn_code": "1234", "quantity": 10, "rate": 100,
+                  "price_includes_gst": False, "gst_treatment": "claim", "amount_paid": 0},
 }
 INSTRUCTIONS = {
     "products": (
@@ -61,6 +74,8 @@ INSTRUCTIONS = {
         "record_type is product (default) or child. A child is a size/colour variant, not a separate catalogue product.",
         "For child rows, set parent_product_id or parent_sku and variant_name (or name). Put parent rows first. Keep the exported child id when updating.",
         "Vendor offer columns describe the supplier's MRP, buying price, stock, availability, lead time and reference, not your selling price. Leave unknown values blank; an offer requires vendor.",
+        "inventory_purpose is for_sale (default: goods you sell) or own_use (things the business keeps for itself, such as packing material). own_use items never show on the website and cannot be sold.",
+        "labels: any label can become a home-page section and a menu entry (for example Best seller|Specials). Set up the sections in Storefront.",
     ),
     "variants": (
         "Variants: product_id is the owning product's ID. variant_name is required for new variants.",
@@ -86,13 +101,29 @@ INSTRUCTIONS = {
         "A results ZIP with failure.xlsx and its image files can be uploaded directly after correction.",
         "image_background applies to product images only; a non-white background requires transparent photos or AI segmentation.",
     ),
+    "purchases": (
+        "Purchases: one row per item. Rows with the same supplier, bill_number and purchase_date make one bill.",
+        "Leave id blank. Bulk upload only adds new bills; correct a saved bill on the Purchases screen.",
+        "Fill the bill columns (supplier, bill_number, purchase_date, store, payment and GST columns) on the first row of each bill. Other rows of that bill may repeat them or leave them blank, but must not disagree.",
+        "supplier is an existing supplier name, or a new name (it is added as a supplier, with supplier_gstin if given).",
+        "product is an existing product name or SKU. A name that does not exist yet becomes a new product (then hsn_code is required, and selling_price is optional). Use variant for a size or colour of an existing product.",
+        "rate is the price per unit on the bill. price_includes_gst = TRUE when that price already includes GST; otherwise GST is added on top.",
+        "GST comes from each item's HSN code. gst_treatment: claim (claim the GST back; GST-registered businesses) or cost (add the GST to the cost of the goods). Blank means claim when the business is GST registered, otherwise cost.",
+        "cgst / sgst / igst are optional. Leave them blank to split automatically: same state as the supplier = half CGST + half SGST; another state = IGST.",
+        "bill_total is optional: the grand total printed on the bill. If given, Tenali checks its own total matches.",
+        "amount_paid is what was already paid (0 or blank = still owed to the supplier). paid_from is the cash or bank account it left from; card and UPI collection accounts cannot pay suppliers.",
+        "With the books on, every bill goes into the books: stock goes up and the amount owed to the supplier is recorded. purchase_date can be in the past but not in the future, and not before the day your books started (stock you already had goes in Opening holdings).",
+    ),
 }
 LOOKUP_FIELDS = {
     "brand": "brands", "categories": "categories", "hsn_code": "hsn", "vendor": "vendors",
     "party_type": "party_types", "pricing_mode": "pricing_modes", "is_active": "booleans",
     "catalog_visible": "booleans",
+    "inventory_purpose": "inventory_purposes",
     "entity": "image_entities",
     "record_type": "record_types", "vendor_availability": "vendor_availability",
+    "supplier": "vendors", "store": "stores", "product": "products", "price_includes_gst": "booleans",
+    "gst_treatment": "gst_treatments", "paid_from": "pay_out_accounts", "payment_mode": "payment_modes",
 }
 AUTOFILL = {
     "brand_description": ("brand", "$A$2:$B$5001", 2),
@@ -103,6 +134,13 @@ REQUIRED_FIELDS = {
     "products": {"name"}, "variants": {"product_id", "variant_name"},
     "hsn": {"code", "description", "gst_rate"}, "parties": {"party_type", "legal_name"},
     "brands": {"name"}, "categories": {"name"}, "images": {"id", "entity"},
+    "purchases": {"supplier", "bill_number", "purchase_date", "product", "quantity", "rate"},
+}
+# Same column name, different meaning for one record type.
+KIND_HELP = {
+    ("purchases", "id"): "Leave blank. Bulk upload adds new purchase bills only.",
+    ("purchases", "hsn_code"): "Needed for a new product, or an existing product that has no HSN yet. Choose one to fill its description and GST rate.",
+    ("purchases", "gst_rate"): "Auto-filled from the HSN code. The GST charged always follows the HSN code's rate.",
 }
 FIELD_HELP = {
     "id": "Leave blank to create. Keep an exported ID to update a record in this workspace.",
@@ -127,6 +165,26 @@ FIELD_HELP = {
     "vendor_mrp": "Supplier's MRP in INR. Not your selling price.",
     "vendor_buying_price": "Price you pay this vendor in INR. Never infer this from selling price.",
     "vendor_available_quantity": "Stock available from this vendor, not stock in your stores.",
+    "inventory_purpose": "for_sale (goods you sell; default) or own_use (kept for the business itself; never on the website).",
+    "labels": "Separate names with |. Any label can be a home-page section, for example Best seller|Specials.",
+    "supplier": "Existing supplier name, or a new name to add the supplier.",
+    "supplier_gstin": "Optional 15-character GSTIN. Used for a new supplier, and to decide CGST+SGST or IGST.",
+    "bill_number": "The supplier's invoice number. Rows with the same supplier, bill number and date form one bill.",
+    "purchase_date": "Date on the supplier's bill (YYYY-MM-DD or DD/MM/YYYY). Past dates are fine, back to the day your books started; future dates are not.",
+    "due_date": "Optional date the supplier must be paid by.",
+    "store": "Store or warehouse that received the goods. Blank = the main store.",
+    "product": "Existing product name or SKU, or a new product name (adds it to Product Inventory).",
+    "variant": "For a product with sizes or colours: the variant name, for example Large.",
+    "quantity": "Units bought.",
+    "rate": "Price per unit as on the bill.",
+    "price_includes_gst": "TRUE if rate already includes GST; FALSE (default) if GST is added on top.",
+    "selling_price": "New products only: your selling price.",
+    "gst_treatment": "claim = claim the GST back; cost = add GST to the cost. Blank = claim if GST registered.",
+    "cgst": "Optional. Leave cgst, sgst and igst blank to split automatically.",
+    "bill_total": "Optional grand total printed on the bill, used as a check.",
+    "amount_paid": "Already paid to the supplier. 0 or blank = still owed.",
+    "paid_from": "Cash or bank account the payment left from. Needed when amount_paid is more than 0.",
+    "payment_mode": "cash, bank, upi, card or cheque. Blank = cash for a cash account, otherwise bank.",
 }
 
 
@@ -144,12 +202,12 @@ def _autofill_formula(field, number, fields):
 def _style_header(sheet, fields, kind):
     for column, field in enumerate(fields, 1):
         cell = _write_cell(sheet, 1, column, field)
-        color = "147D78" if kind == "products" and field in AUTOFILL else (
+        color = "147D78" if kind in AUTOFILL_KINDS and field in AUTOFILL else (
             "9B3B30" if field == "failure_reason" else "193D67")
         cell.fill = PatternFill("solid", fgColor=color)
         cell.font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
         cell.alignment = Alignment(vertical="center", wrap_text=True)
-        hint = FIELD_HELP.get(field, "Enter a value. Blank update cells leave this field unchanged.")
+        hint = KIND_HELP.get((kind, field)) or FIELD_HELP.get(field, "Enter a value. Blank update cells leave this field unchanged.")
         if field in REQUIRED_FIELDS[kind]:
             hint = "Required for new records. " + hint
         cell.comment = Comment(hint, "Tenali")
@@ -172,15 +230,16 @@ def _readme(book, kind, notes):
         (f"{kind.upper()} - Quick start", "section"),
         ("1. Fill in Data. Leave id blank for new records; keep exported IDs to update.", ""),
         ("2. Use dropdowns for existing records, or type new names. Suggestions belong to this workspace at download time.", ""),
+        ("3. Upload your completed workbook on Bulk upload. Each bill saves as a whole: all its rows succeed or fail together.", "") if kind == "purchases" else
         ("3. Upload your completed workbook on Bulk upload. Each row saves independently.", ""),
         ("4. Download the results ZIP. Correct failure.xlsx and upload only failed rows again.", ""),
         ("Working with your data", "section"),
         ("Blank update cells keep existing values. Use <clear> to clear an optional field.", ""),
         ("Dark blue headers are inputs; teal headers auto-fill related values. Hover over headers for field guidance.", ""),
         ("Purple text on pale lavender cells is AI-generated content. Review it against your source before uploading; colour is guidance, not verification.", ""),
-        ("Products: selecting an HSN fills its description and GST; selecting a brand fills its description.", "") if kind == "products" else
+        ("Selecting an HSN fills its description and GST; selecting a brand fills its description.", "") if kind in AUTOFILL_KINDS else
         ("Only the Data sheet is imported. This guide and the example below are not imported.", ""),
-        ("For a new HSN or brand, replace its auto-filled cells with your own values. Existing HSN/GST values are verified from the live master on upload.", "") if kind == "products" else
+        ("For a new HSN or brand, replace its auto-filled cells with your own values. Existing HSN/GST values are verified from the live master on upload.", "") if kind in AUTOFILL_KINDS else
         ("Do not remove or rename the Data sheet or its column headers.", ""),
         ("Use text for HSN codes, SKUs and phone numbers to preserve leading zeroes.", ""),
         ("Keep the built-in lookup formulas, or replace them with literal values. Other formulas are rejected.", ""),
@@ -268,8 +327,8 @@ def workbook(kind: str, rows=(), lookups=None, *, reasons=False, notes=None, ai_
             _write_cell(references, 1, column, key)
             for number, value in enumerate(lookups.get(key, []), 2):
                 _write_cell(references, number, column, value)
-    if kind == "products":
-        for field in AUTOFILL:
+    if kind in AUTOFILL_KINDS:
+        for field in (field for field in AUTOFILL if field in fields and AUTOFILL[field][0] in fields):
             column = fields.index(field) + 1
             source = AUTOFILL[field][0]
             source_column = fields.index(source) + 1
@@ -345,7 +404,7 @@ def read_workbook(kind: str, content: bytes) -> list[dict]:
             values = {}
             for name, cell in zip(names, cells):
                 if cell.data_type == "f":
-                    if (kind != "products" or name not in AUTOFILL or AUTOFILL[name][0] not in names
+                    if (kind not in AUTOFILL_KINDS or name not in AUTOFILL or AUTOFILL[name][0] not in names
                             or cell.value.replace("'References'!", "References!") != _autofill_formula(name, number + 1, names)):
                         raise HTTPException(422, "Formulas other than built-in dependent-field lookups are not supported; paste values instead.")
                     # Do not execute uploaded formulas or trust their cached values/snapshot.

@@ -10,8 +10,8 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const row = id => ({id, invoice_id: "invoice", party_name: id, reference: id,
   amount_due: 100, amount_received: 0, balance_amount: 100, status: "UNPAID"});
 
-function harness(query = "") {
-  const states = [], refs = [], effects = [], requests = [], mutations = [];
+function harness(query = "", options = {}) {
+  const states = [], refs = [], effects = [], requests = [], mutations = [], refunds = [], confirmations = [];
   let index = 0, pending = [];
   const react = {...React,
     useState(initial) {
@@ -34,9 +34,12 @@ function harness(query = "") {
   const CursorPagination = () => null;
   const request = (kind, filters, id) => new Promise((resolve, reject) => requests.push({kind, filters, id, resolve, reject}));
   const api = {parties: async () => ({items: []}), accounts: async () => ({items: []}),
-    markReceivableReminder: async (...args) => { mutations.push(args); }};
+    markReceivableReminder: async (...args) => { mutations.push(args); },
+    testGstCollections: (id, cursor) => request("gst", {cursor}, id),
+    reverseAccountTransaction: async (...args) => { refunds.push(args); }};
   const mocks = {
     react, "../api": {api},
+    "../features/generalLedger": {testGstCollectionsEnabled: () => !!options.gstCollection},
     "../features/receivablesClient": {receivablesClient: {
       ledger: filters => {
         assert.ok(filters.page_size, "receivable reads must always be bounded");
@@ -54,7 +57,8 @@ function harness(query = "") {
   const code = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS,
     target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX}}).outputText;
   const exports = {};
-  vm.runInNewContext(code, {exports, URLSearchParams, require: name => mocks[name] ||
+  vm.runInNewContext(code, {exports, URLSearchParams, window: {confirm: message => { confirmations.push(message); return true; }},
+    require: name => mocks[name] ||
     (name.startsWith(".") ? new Proxy({}, {get: () => () => null}) : require(name))});
   function render() {
     index = 0;
@@ -67,10 +71,96 @@ function harness(query = "") {
     return [...(predicate(node) ? [node] : []),
       ...React.Children.toArray(node.props?.children).flatMap(child => all(child, predicate))];
   }
-  return {render, requests, mutations, all, setQuery: value => { query = value; }, latest: kind => requests.filter(r => r.kind === kind).at(-1),
+  return {render, requests, mutations, refunds, confirmations, all, setQuery: value => { query = value; }, latest: kind => requests.filter(r => r.kind === kind).at(-1),
     selectionControls: tree => all(tree, node => node.type === CursorPagination)[0].props,
     controls: (tree, i) => all(tree, node => node.type === CursorPagination)[i + 1].props};
 }
+
+test("test GST collection warning is opt-in and explains actual refunds", () => {
+  for (const enabled of [false, true]) {
+    const h = harness("", {gstCollection: enabled});
+    const tree = h.render();
+    const warnings = h.all(tree, node => node.props?.role === "note" &&
+      JSON.stringify(node.props.children).includes("Made a mistake"));
+    assert.equal(warnings.length, enabled ? 1 : 0);
+    if (enabled) {
+      assert.match(JSON.stringify(warnings[0].props.children), /money has actually gone back to the customer/);
+      assert.match(JSON.stringify(warnings[0].props.children), /Undo all payments on a bill before cancelling it/);
+    }
+  }
+});
+
+test("linked test GST refund requires the actual date and explicit confirmation", async () => {
+  const h = harness("", {gstCollection: true});
+  h.render(); h.render();
+  h.latest("ledger").resolve({items: [{...row("paid"), status: "SETTLED"}]});
+  h.latest("due").resolve({items: []});
+  await settle();
+  let tree = h.render();
+  h.all(tree, node => node.type === "button" && node.props.children === "GST collections")[0].props.onClick();
+  h.render();
+  assert.equal(h.latest("gst").id, "paid");
+  h.latest("gst").resolve({items: [{id: "payment", transaction_id: "transaction", account_name: "Bank",
+    amount: "40.00", payment_date: "2026-01-02", payment_mode: "bank", reference: null,
+    reversed_at: null, reversal_date: null}], next_cursor: null});
+  await settle(); tree = h.render();
+  h.all(tree, node => node.type === "button" && node.props.children === "Record whole refund")[0].props.onClick();
+  assert.equal(h.refunds.length, 0);
+  tree = h.render();
+  const label = h.all(tree, node => node.type === "label" &&
+    React.Children.toArray(node.props.children)[0] === "Actual refund date ")[0];
+  h.all(label, node => node.type === "input")[0].props.onChange({target: {value: "2026-01-03"}});
+  tree = h.render();
+  h.all(tree, node => node.type === "button" && node.props.children === "Record whole refund")[0].props.onClick();
+  await settle();
+  assert.equal(h.refunds.length, 1);
+  assert.equal(h.refunds[0][0], "transaction");
+  assert.equal(h.refunds[0][1].transaction_date, "2026-01-03");
+  assert.match(h.confirmations[0], /40\.00 from Bank/);
+  assert.match(h.confirmations[0], /does not send money/);
+  h.latest("ledger").resolve({items: [row("paid")]});
+  h.latest("due").resolve({items: []});
+  await settle(); h.render();
+  assert.equal(h.latest("gst").id, "paid");
+});
+
+test("test GST history rejects a stale response after selecting another receivable", async () => {
+  const h = harness("", {gstCollection: true});
+  h.render(); h.render();
+  h.latest("ledger").resolve({items: [row("first"), row("second")]});
+  h.latest("due").resolve({items: []});
+  await settle();
+  let tree = h.render();
+  h.all(tree, node => node.type === "button" && node.props.children === "GST collections")[0].props.onClick();
+  h.render();
+  const stale = h.latest("gst");
+  tree = h.render();
+  h.all(tree, node => node.type === "button" && node.props.children === "GST collections")[1].props.onClick();
+  h.render();
+  const latest = h.latest("gst");
+  stale.resolve({items: [{id: "stale", transaction_id: "bad", account_name: "Wrong",
+    amount: "1.00", payment_date: "2026-01-01", reversed_at: null}], next_cursor: null});
+  latest.resolve({items: [], next_cursor: null});
+  await settle(); tree = h.render();
+  assert.equal(h.all(tree, node => node.type === "td" && node.props.children === "Wrong").length, 0);
+});
+
+test("test GST history rejects incomplete payment data instead of offering a refund", async () => {
+  const h = harness("", {gstCollection: true});
+  h.render(); h.render();
+  h.latest("ledger").resolve({items: [row("first")]});
+  h.latest("due").resolve({items: []});
+  await settle();
+  let tree = h.render();
+  h.all(tree, node => node.type === "button" && node.props.children === "GST collections")[0].props.onClick();
+  h.render();
+  h.latest("gst").resolve({items: [{id: "broken", transaction_id: "transaction", account_name: "Bank",
+    amount: 40, payment_date: "2026-01-02", reversed_at: null}], next_cursor: null});
+  await settle(); tree = h.render();
+  assert.equal(h.all(tree, node => node.type === "button" && node.props.children === "Record whole refund").length, 0);
+  assert.ok(h.all(tree, node => node.props?.role === "alert" &&
+    node.props.children === "Collection history response is incomplete or invalid.").length);
+});
 
 test("ledger defaults to all-age open balances and keeps explicit invoice/status deep links", async () => {
   const h = harness("invoice_id=invoice&store_id=store");

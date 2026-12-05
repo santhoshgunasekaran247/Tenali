@@ -8,7 +8,11 @@ import { AttachmentManager, AttachmentPicker } from "../components/Attachments";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { PartySelect } from "../components/PartySelect";
 import { api } from "../api";
+import { useAuth } from "../features/auth";
+import { useCashTransactionStatus } from "../features/cashLedger";
 import { postingKey } from "../features/postingKey";
+import { channelLabel, paymentModeFor } from "../features/moneyAccounts";
+import { payOutAccounts } from "../features/payOutAccounts";
 import type { Account, AccountTransaction, AttachmentInput, Party } from "../types";
 
 type PaymentForm = {
@@ -21,21 +25,27 @@ type PaymentForm = {
   notes: string;
   transaction_date: string;
   create_borrowing: boolean;
+  expense_ledger_account_id: string;
 };
 
 const EMPTY_FORM: PaymentForm = {
   from_account_id: "",
   amount: "",
-  purpose: "purchase",
+  purpose: "expense",
   related_party_id: "",
-  payment_mode: "bank",
+  payment_mode: "",
   reference: "",
   notes: "",
   transaction_date: "",
   create_borrowing: true,
+  expense_ledger_account_id: "",
 };
 
 export function BusinessPaymentsPage() {
+  const { user } = useAuth();
+  const cashLedger = useCashTransactionStatus(user);
+  const ledgerPosting = !!cashLedger.status?.active;
+  const expenseLedgers = (cashLedger.status?.counterparts || []).filter(account => account.account_type === "expense");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
   const [form, setForm] = useDraftState<PaymentForm>("BusinessPaymentsPage.form", EMPTY_FORM);
@@ -54,6 +64,7 @@ export function BusinessPaymentsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const paidFrom = accounts.find(account => account.id === form.from_account_id) || null;
 
   const load = async () => {
     const version = ++loadVersion.current;
@@ -96,6 +107,9 @@ export function BusinessPaymentsPage() {
       if ((form.purpose === "purchase" || form.purpose === "billing") && !form.related_party_id) {
         throw new Error("Select a related contact for purchase or billing payments.");
       }
+      if (ledgerPosting && (form.purpose !== "expense" || !form.expense_ledger_account_id)) {
+        throw new Error("With ledger posting active, record an expense with an expense ledger. Pay suppliers from Purchases.");
+      }
 
       const result = await api.createBusinessPayment({
         idempotency_key:requestKey,
@@ -108,7 +122,8 @@ export function BusinessPaymentsPage() {
         reference: form.reference || undefined,
         notes: form.notes || undefined,
         transaction_date: form.transaction_date || undefined,
-        create_borrowing: form.create_borrowing,
+        create_borrowing: ledgerPosting ? false : form.create_borrowing,
+        expense_ledger_account_id: ledgerPosting ? form.expense_ledger_account_id : undefined,
       });
 
       if (result.borrowing_id) {
@@ -134,18 +149,20 @@ export function BusinessPaymentsPage() {
     <div className="ops-page business-payments-page">
       <section className="ops-hero">
         <PortalHomeLink />
-        <p className="eyebrow">Operations</p>
-        <h1>Business Payments</h1>
+        <p className="eyebrow">Accounting</p>
+        <h1>Expenses</h1>
         <p>
-          Record purchase, billing, and expense payments. If payment is from a non-company account,
-          borrowing is auto-captured against that account&apos;s linked party.
+          Record money the business spends — rent, electricity, salaries, tea, transport. Pay from a store's
+          account and it becomes that store's expense (it shows up in the store's daily close). Pay from a company
+          account and it is a company-level expense. If the money came from someone's personal account, the
+          business owes it back and that is recorded as borrowing automatically.
         </p>
       </section>
 
       <section className="ops-grid ops-grid-single">
         <article className="ops-card">
           <div className="ops-card-head">
-            <h2>Create Business Payment</h2>
+            <h2>Record an expense</h2>
           </div>
 
           {loading ? <p>Loading accounts...</p> : null}
@@ -154,26 +171,30 @@ export function BusinessPaymentsPage() {
 
           <form className="ops-form" onSubmit={submit}>
             <label>
-              Source Account
+              Paid from
               <select
                 value={form.from_account_id}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, from_account_id: event.target.value }))
-                }
+                onChange={(event) => {
+                  const chosen = accounts.find(account => account.id === event.target.value);
+                  setForm((prev) => ({ ...prev, from_account_id: event.target.value, payment_mode: paymentModeFor(chosen) }));
+                }}
                 required
               >
                 <option value="">Select account</option>
-                {accounts.map((account) => (
+                {payOutAccounts(accounts).map((account) => (
                   <option key={account.id} value={account.id}>
-                    {account.nickname} ({account.account_type})
-                    {account.is_company_account ? " - Company" : ""}
+                    {account.nickname} · {channelLabel(account)} · {account.store_name || (account.party_id ? "personal" : "company")}
                   </option>
                 ))}
               </select>
             </label>
+            {paidFrom ? <p className="ops-copy-note">{paidFrom.store_name
+              ? `This will be counted as an expense of ${paidFrom.store_name}.`
+              : paidFrom.party_id ? "This is someone's personal account: the business will owe them this amount."
+                : "This will be counted as a company-level expense (not tied to one store)."}</p> : null}
 
             <label>
-              Purpose
+              What is it for?
               <select
                 value={form.purpose}
                 onChange={(event) =>
@@ -183,15 +204,27 @@ export function BusinessPaymentsPage() {
                   }))
                 }
               >
-                <option value="purchase">Purchase Payment</option>
-                <option value="billing">Vendor Bill Payment</option>
-                <option value="expense">Expense</option>
+                <option value="expense">Running expense (rent, salary, electricity, transport…)</option>
+                <option value="purchase">Paying a supplier for goods</option>
+                <option value="billing">Paying a supplier's bill</option>
               </select>
             </label>
 
             <PartySelect parties={parties} value={form.related_party_id} label="Related contact"
               required={form.purpose === "purchase" || form.purpose === "billing"}
               onChange={id => setForm(previous => ({ ...previous, related_party_id: id }))} />
+
+            {ledgerPosting && form.purpose === "expense" ? <label>
+              Type of expense (expense ledger)
+              <select value={form.expense_ledger_account_id} required
+                onChange={event => setForm(prev => ({ ...prev, expense_ledger_account_id: event.target.value }))}>
+                <option value="">Select expense type</option>
+                {expenseLedgers.map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}
+              </select>
+            </label> : null}
+            {ledgerPosting && form.purpose !== "expense" ? <p className="ops-note">
+              Supplier payments are made from Purchases so the amount owed to the supplier goes down in the books.
+            </p> : null}
 
             <label>
               Amount
@@ -205,7 +238,7 @@ export function BusinessPaymentsPage() {
             </label>
 
             <label>
-              Mode
+              Mode (filled from the account)
               <input
                 value={form.payment_mode}
                 onChange={(event) =>
@@ -256,12 +289,12 @@ export function BusinessPaymentsPage() {
 
             <AttachmentPicker value={attachments} onChange={setAttachments} disabled={saving} onBusyChange={setAttachmentReading} />
             <button className="btn" type="submit" disabled={saving || loading || attachmentReading}>
-              {saving ? "Saving..." : "Save Payment"}
+              {saving ? "Saving..." : "Save Expense"}
             </button>
           </form>
         </article>
         <article className="ops-card ops-list-card">
-          <div className="ops-card-head"><h2>Recent Business Payments</h2>
+          <div className="ops-card-head"><h2>Recent expenses and supplier payments</h2>
             <button className="ops-link-btn" type="button" onClick={() => void load()} disabled={loading}>Refresh</button>
           </div>
           <HistoryDateFilter onChange={range => { setCursors([null]); setPage(0); setHistoryDates(range); }} />

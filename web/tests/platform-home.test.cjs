@@ -171,7 +171,7 @@ test("guide shows the real menu selection before each module and screen change",
   const exports = {};
   vm.runInNewContext(ts.transpileModule(read("features/portalNavigation.ts"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
-  }).outputText, { exports });
+  }).outputText, { exports, require: name => name === "./generalLedger" ? { generalLedgerEnabled: () => false } : require(name) });
   const destinations = {
     "ai-chat": "/portal/ai", "accounts-create": "/portal/accounts", borrowing: "/portal/settlements",
     "purchase-bill": "/portal/purchases", stores: "/portal/stores", dashboard: "/portal/dashboard",

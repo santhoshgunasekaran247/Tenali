@@ -31,6 +31,7 @@ export function StoresPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [createAccounts, setCreateAccounts] = useState(true);
   const load = async () => {
     try {
       const [storeList, accountList] = await Promise.all([api.stores(true), api.accounts({ active_only: true })]);
@@ -49,12 +50,15 @@ export function StoresPage() {
         allows_pickup: form.kind === "online" ? false : form.allows_pickup,
         address: clean(text(form.address)), state_code: clean(text(form.state_code)), pincode: clean(text(form.pincode)),
         gst_number: clean(text(form.gst_number))?.toUpperCase() ?? null, whatsapp_number: clean(text(form.whatsapp_number)),
-        settlement_account_id: form.settlement_account_id || null,
+        settlement_account_id: form.kind === "online" || editing ? form.settlement_account_id || null : null,
         latitude: form.latitude === null || Number.isNaN(Number(form.latitude)) ? null : Number(form.latitude),
         longitude: form.longitude === null || Number.isNaN(Number(form.longitude)) ? null : Number(form.longitude),
       };
-      await api.saveStore(payload, editing?.id);
-      setMessage(editing ? "Store updated." : "Store created."); reset(); await load();
+      const withAccounts = !editing && form.kind === "offline" && createAccounts && form.is_active;
+      await api.saveStore(payload, editing?.id, createAccounts);
+      setMessage(editing ? "Store updated." : withAccounts
+        ? `Store created with its own cash drawer, UPI and card machine accounts (see Accounting > Cash & Bank).` : "Store created.");
+      reset(); await load();
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Store could not be saved."); }
     finally { setBusy(false); }
   };
@@ -66,8 +70,9 @@ export function StoresPage() {
   };
   const stockStores = stores.filter(store => store.holds_stock && store.is_active);
   return <main className="ops-page masters-page">
-    <header className="masters-heading"><Link className="ops-inline-link" to="/portal">Operations Portal</Link><h1>Stores</h1>
-      <p>Invoices use I + the store's permanent two-character invoice ID + YYYYMMDD + a five-digit monthly sequence (16 characters, no hyphens). Purchase vouchers use PUR-CODE-YYYYMM-00001. The online store sells from its fulfilment warehouse; shops that allow pickup appear to shoppers as nearby stores.</p></header>
+    <header className="masters-heading"><Link className="ops-inline-link" to="/portal">Operations Portal</Link>    <h1>Stores &amp; Warehouses</h1>
+          <p>Add each shop or warehouse you sell from or keep stock in. Each one gets its own cash drawer, UPI and card machine accounts, linked to the books automatically. Next: add products in <Link to="/portal/inventory">Product Inventory</Link>.</p>
+          <details className="acct-help"><summary>How bill and purchase numbers are made</summary><div className="acct-help-body"><p>Bills use I + the store's permanent two-character invoice ID + YYYYMMDD + a five-digit monthly number (16 characters, no hyphens). Purchases use PUR-CODE-YYYYMM-00001. The online store sells from its fulfilment warehouse; shops that allow pickup appear to shoppers as nearby stores.</p></div></details></header>
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}
     {message ? <FloatingAlert tone="success">{message}</FloatingAlert> : null}
     <section className="ops-grid">
@@ -89,9 +94,12 @@ export function StoresPage() {
             <label>Longitude<input type="number" step="any" min={-180} max={180} value={text(form.longitude)} onChange={event => update({ longitude: event.target.value === "" ? null : Number(event.target.value) })} /></label></div>
           <label>Store GSTIN (only if separately registered)<input maxLength={15} value={text(form.gst_number)} onChange={event => update({ gst_number: event.target.value.toUpperCase() })} /></label>
           <label>WhatsApp number override<input placeholder="+919876543210" value={text(form.whatsapp_number)} onChange={event => update({ whatsapp_number: event.target.value })} /><small>Blank = company WhatsApp number from Company Setup.</small></label>
-          <label>Settlement account<select value={form.settlement_account_id || ""} onChange={event => update({ settlement_account_id: event.target.value || null })}>
-            <option value="">None</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.nickname} ({account.account_type})</option>)}</select>
-            <small>Online store: the Razorpay clearing account that receives captured payments. Shops: optional cash drawer.</small></label>
+          {form.kind === "online" ? <label>Where online payments are held<select value={form.settlement_account_id || ""} onChange={event => update({ settlement_account_id: event.target.value || null })}>
+            <option value="">Not set yet</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.nickname} ({account.account_type})</option>)}</select>
+            <small>When a customer pays online (Razorpay), the money is held here until Razorpay pays it out to your bank. Pick your "Razorpay" account — create it in Accounting → Cash &amp; Bank Accounts first if it isn't listed. If left blank, paid online orders wait for review and are not recorded in the books. Record each Razorpay payout in Accounting → Card &amp; Online Payment Settlements.</small></label>
+            : null}
+          {!editing && form.kind === "offline" ? <label className="ops-toggle"><input type="checkbox" checked={createAccounts} onChange={event => setCreateAccounts(event.target.checked)} />Create this shop's cash drawer, UPI and card machine accounts
+            <small>Recommended. Each is linked to its own ledger automatically, and Billing offers them when this shop sells. Card money waits as "to be received" until the accounts team records the bank payout.</small></label> : null}
           <label className="ops-toggle"><input type="checkbox" checked={form.is_active} onChange={event => update({ is_active: event.target.checked })} />Active</label>
           <button className="btn" disabled={busy}><Save size={16} />{editing ? "Save store" : "Create store"}</button>
         </form></article>

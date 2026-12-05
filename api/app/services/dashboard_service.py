@@ -5,7 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.services.access import allowed_stores, is_super
-from app.services.refund_settlements import RefundSettlementsService
+from app.services.refund_settlements import PENDING_REFUND_SQL, RefundSettlementsService
 from app.services.settlements_service import SettlementsService
 from app.services.stores_service import get_store
 
@@ -129,12 +129,13 @@ class DashboardService:
             """), params).mappings().all()
             result["sales"] = {**sales, "top_items": [dict(row) for row in top]}
         if permitted("accounts") and stores is None:
-            cash_flow = one("""
+            cash_flow = one(f"""
                 select count(*) filter(where from_account_id is not null and to_account_id is null) entries,
                     coalesce(sum(amount) filter(where from_account_id is not null and to_account_id is null),0) outflow,
                     coalesce(sum(amount) filter(where from_account_id is null and to_account_id is not null),0) inflow
-                from account_transactions where company_id=:company
+                from account_transactions t where company_id=:company
                     and transaction_date>=:start and transaction_date<=:end
+                    and not {PENDING_REFUND_SQL}
             """)
             result["outflow"] = {"entries": cash_flow["entries"], "total": cash_flow["outflow"]}
             result["cash_flow"] = {"inflow": cash_flow["inflow"], "outflow": cash_flow["outflow"],

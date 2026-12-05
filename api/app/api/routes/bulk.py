@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.dependencies import get_db
-from app.services.bulk_import import BulkImport
+from app.services.bulk_import import BulkImport, group_purchase_rows, purchase_bill_key
 from app.services.bulk_workbooks import FIELDS, MAX_EXPANDED_BYTES, MAX_ROWS, MAX_UPLOAD_BYTES, read_workbook, workbook
 
 router = APIRouter()
@@ -139,6 +139,8 @@ def create_job(kind, content, client_key, service):
     rows, _ = image_upload(content, kind) if kind in {"images", "products", "variants", "brands", "categories"} else (read_workbook(kind, content), {})
     if not rows:
         raise HTTPException(422, "The workbook contains no data rows.")
+    if kind == "purchases":
+        rows = group_purchase_rows(rows)
     scope = job_scope(service)
     digest = hashlib.sha256(content).hexdigest()
     service.db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key,0))"),
@@ -180,9 +182,18 @@ def advance_job(job_id, service):
             service.db.commit()
             return job_summary(job)
         images = image_upload(job["content"], job["kind"])[1] if job["kind"] in {"images", "products", "variants", "brands", "categories"} else {}
+        batch = [job["rows"][index]]
+        if job["kind"] == "purchases":
+            # A bill is saved whole: all its rows succeed or fail together.
+            key = purchase_bill_key(batch[0])
+            while index + len(batch) < len(job["rows"]) and purchase_bill_key(job["rows"][index + len(batch)]) == key:
+                batch.append(job["rows"][index + len(batch)])
         try:
             with service.db.begin_nested():
-                record_id = service.apply_row(job["kind"], job["rows"][index], images)
+                if job["kind"] == "purchases":
+                    record_id = service.purchase_bill(batch, reference=f"{job_id}")
+                else:
+                    record_id = service.apply_row(job["kind"], batch[0], images)
             outcome = {"id": str(record_id)}
         except ValidationError as error:
             outcome = {"failure_reason": "; ".join(
@@ -192,11 +203,11 @@ def advance_job(job_id, service):
         except IntegrityError:
             outcome = {"failure_reason": "The record conflicts with existing data or has an invalid relationship."}
         updated = service.db.execute(text("""update bulk_import_jobs
-            set next_row=next_row+1,outcomes=outcomes || jsonb_build_array(cast(:outcome as jsonb))
+            set next_row=next_row+:count,outcomes=outcomes || cast(:outcomes as jsonb)
             where id=:id and company_id=:company and user_id=:user
             returning id,kind,next_row,jsonb_array_length(rows) as total,created_at,expires_at,
                 (select count(*) from jsonb_array_elements(outcomes) item where item ? 'failure_reason') as failures"""),
-            {**job_scope(service), "id": str(job_id), "outcome": json.dumps(outcome)}).mappings().one()
+            {**job_scope(service), "id": str(job_id), "count": len(batch), "outcomes": json.dumps([outcome] * len(batch))}).mappings().one()
         result = job_summary(updated)
         service.db.commit()
         if result["completed"]:

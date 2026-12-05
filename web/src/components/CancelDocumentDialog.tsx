@@ -6,8 +6,8 @@ import type { CancellationResult } from "../types";
 import { FloatingAlert } from "./Notifications";
 
 /** Cancels an invoice or purchase bill; any payments are reversed into pending refunds, never deleted. */
-export function CancelDocumentDialog({ kind, id, number, paid, onClose, onDone }:
-  { kind: CancelKind; id: string; number: string; paid: number; onClose: () => void; onDone: (result: CancellationResult) => void }) {
+export function CancelDocumentDialog({ kind, id, number, paid, ledgerLinked = false, onClose, onDone }:
+  { kind: CancelKind; id: string; number: string; paid: number; ledgerLinked?: boolean; onClose: () => void; onDone: (result: CancellationResult) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [reason, setReason] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
@@ -38,7 +38,9 @@ export function CancelDocumentDialog({ kind, id, number, paid, onClose, onDone }
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}
     <form className="ops-form" onSubmit={submit}>
       <section className={`deletion-block${paid > 0 ? " deletion-critical" : ""}`} aria-label="What will happen">
-        <ul>{cancellationEffects(kind, paid).map(item => <li key={item}>{item}</li>)}</ul>
+        <ul>{(ledgerLinked && kind === "invoice"
+          ? ["The invoice remains in the GST series marked CANCELLED. Its linked ledger voucher is reversed; this is not a GST return."]
+          : cancellationEffects(kind, paid)).map(item => <li key={item}>{item}</li>)}</ul>
       </section>
       <label>Reason<textarea required maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} placeholder="Reason (kept with the cancelled document)" /></label>
       {paid > 0 ? <label className="deletion-check"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />

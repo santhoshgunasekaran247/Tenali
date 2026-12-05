@@ -419,6 +419,17 @@ test("all themes prioritise selections and only restrict when explicitly selecte
   }
 });
 
+test("label sections show only label products in chosen order and view all opens the label page", () => {
+  const sections = classicSections(data);
+  sections[2].configuration = { source_label: "best-seller" };
+  sections[2].product_ids = ["p2", "p1"];
+  const preview = previewHelpers.storefrontPreviewSections(sections, data, "current", false, { "best-seller": ["p2"] });
+  assert.deepEqual(Array.from(preview[2].products, item => item.id), ["p2"]);
+  assert.equal(linkHelpers.sectionViewAllHref(sections[2]), "/brand?label=best-seller");
+  assert.equal(linkHelpers.sectionViewAllHref(sections[3]), "/brand?category=all");
+  assert.equal(linkHelpers.sectionViewAllHref(sections[4]), "/brand?view=brands");
+});
+
 test("preview shopping actions are blocked for keyboard and pointer input without blocking live shopping or scrolling", () => {
   const source = ts.createSourceFile("App.tsx", readFileSync(path.join(__dirname, "..", "src", "App.tsx"), "utf8"), ts.ScriptTarget.Latest);
   const mocks = { "react/jsx-runtime": jsx };
@@ -434,6 +445,7 @@ test("preview shopping actions are blocked for keyboard and pointer input withou
   mocks["react-router-dom"] = { Route: "Route", Routes: "Routes", useLocation: () => ({ pathname: "/", search }) };
   mocks["./features/auth"] = { useAuth: () => ({ user: null, storefront: company }) };
   mocks["./features/tenantTransport"] = { tenantBase: () => "", tenantApiOrigin: () => "" };
+  mocks["./features/generalLedger"] = { generalLedgerEnabled: () => false };
   const App = load("App.tsx", mocks, { URLSearchParams }).default;
   const event = { preventDefault() { blocked++; }, stopPropagation() { blocked++; } };
   const preview = App();

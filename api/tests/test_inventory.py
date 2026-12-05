@@ -15,6 +15,54 @@ from app.services.inventory_service import InventoryService
 
 
 class InventoryRulesTests(unittest.TestCase):
+    def test_delete_skips_fenced_stock_balance_statement_when_product_has_no_rows(self):
+        # Once the books are on, any statement on stock_balances is fenced, even one deleting nothing.
+        db = MagicMock()
+        db.execute.return_value.first.return_value = None
+        service = object.__new__(InventoryService)
+        service.db, service.company_id = db, str(uuid4())
+        with patch("app.services.inventory_service.lock_period_for_write"), \
+                patch.object(InventoryService, "preview_product_deletion"):
+            self.assertTrue(service.delete_product(str(uuid4()), commit=False)["deleted"])
+        statements = [str(call.args[0]) for call in db.execute.call_args_list]
+        self.assertFalse(any(sql.startswith("delete from stock_balances") for sql in statements))
+        self.assertTrue(any(sql.startswith("delete from products") for sql in statements))
+
+    def test_manual_adjustment_is_refused_plainly_once_books_are_on(self):
+        from app.schemas.inventory import StockAdjustment
+        db = MagicMock()
+        service = object.__new__(InventoryService)
+        service.db, service.company_id = db, str(uuid4())
+        with patch("app.services.inventory_service.lock_period_for_write"), \
+                patch("app.services.inventory_valuation_transfer.is_test_inventory_fenced", return_value=True):
+            with self.assertRaises(HTTPException) as raised:
+                service.adjust_stock(str(uuid4()), StockAdjustment(direction="IN", quantity=1, notes="Found"))
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertIn("purchase bill", raised.exception.detail)
+        self.assertFalse(any("stock_balances" in str(call.args[0]) for call in db.execute.call_args_list))
+
+    def test_books_on_draft_with_stock_moves_valued_stock_and_keeps_posted_history(self):
+        from app.schemas.inventory import ProductMerge
+        db = MagicMock()
+        db.info = {"tenant_context": {"role": "owner"}}
+        db.execute.return_value.scalar_one_or_none.return_value = None
+        db.execute.return_value.mappings.return_value.all.return_value = []
+        draft_id, target_id = str(uuid4()), uuid4()
+        service = object.__new__(InventoryService)
+        service.db, service.company_id = db, str(uuid4())
+        products = {draft_id: {"id": draft_id, "name": "Lamp copy", "is_draft": True, "is_active": True},
+                    str(target_id): {"id": str(target_id), "name": "Lamp", "is_draft": False, "is_active": True}}
+        with patch("app.services.inventory_service.lock_period_for_write"), \
+                patch("app.services.inventory_service.draft_has_books_stock", return_value=True), \
+                patch.object(InventoryService, "_product", side_effect=lambda pid, lock=False: products[pid]), \
+                patch.object(InventoryService, "detail", return_value={"id": str(target_id)}):
+            service.merge_draft(draft_id, ProductMerge(target_product_id=target_id), commit=False)
+        statements = [" ".join(str(call.args[0]).split()) for call in db.execute.call_args_list]
+        self.assertTrue(any("merge_draft_product_stock" in sql for sql in statements))
+        self.assertTrue(any(sql.startswith("update products set is_draft=false, is_active=false") for sql in statements))
+        for fenced in ("stock_movements", "stock_balances", "purchase_items", "invoice_items", "delete from products"):
+            self.assertFalse(any(fenced in sql and "merge_draft_product_stock" not in sql for sql in statements), fenced)
+
     def test_multiple_categories_validate_and_select_primary(self):
         first, second = uuid4(), uuid4()
         product = ProductInput(name="Test", category_ids=[first, second])
@@ -310,6 +358,46 @@ class InventoryDatabaseTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             catalog.product_detail(self.product_id, self.company)
 
+    def test_catalog_list_filters_by_product_label(self):
+        from app.schemas.catalog import CatalogListResponse
+        from app.services.catalog_service import CatalogService
+        self.service.save_product(self.payload.model_copy(update={"tags": ["Festive Picks"]}), self.product_id)
+        code = self.db.execute(self.text("select code from product_tags where company_id=:company and name='Festive Picks'"),
+                               {"company": self.company}).scalar_one()
+        catalog = CatalogService(self.db)
+        tagged = CatalogListResponse.model_validate(catalog.list(company_id=self.company, label=code))
+        self.assertEqual([str(item.id) for item in tagged.products], [self.product_id])
+        self.assertEqual(tagged.selected_label, {"code": code, "name": "Festive Picks"})
+        other = catalog.list(company_id=self.company, label="no-such-label")
+        self.assertEqual((other["products"], other["selected_label"]), ([], None))
+
+    def test_label_home_section_shows_only_label_products_in_chosen_order(self):
+        from app.schemas.storefront import StorefrontSectionInput, StorefrontSectionsUpdate
+        from app.services.catalog_service import CatalogService
+        from app.services.storefront_sections import StorefrontSectionsService
+        labelled = self.payload.model_copy(update={"tags": ["Best seller"]})
+        self.service.save_product(labelled.model_copy(update={"name": "Alpha"}), self.product_id)
+        second = str(self.service.save_product(labelled.model_copy(update={"name": "Beta"}))["id"])
+        third = str(self.service.save_product(labelled.model_copy(update={"name": "Gamma"}))["id"])
+        untagged = str(self.service.save_product(self.payload.model_copy(update={"name": "Untagged"}))["id"])
+        code = self.db.execute(self.text("select code from product_tags where company_id=:company and name='Best seller'"),
+                               {"company": self.company}).scalar_one()
+        section = dict(section_key="best", section_type="products", title="Best seller", sort_order=0)
+        sections = StorefrontSectionsService(self.db)
+        with self.assertRaises(HTTPException):
+            sections.replace(StorefrontSectionsUpdate(sections=[StorefrontSectionInput(
+                **section, configuration={"source_label": "missing-label"})]), self.company)
+        sections.replace(StorefrontSectionsUpdate(sections=[StorefrontSectionInput(
+            **section, configuration={"source_label": code}, product_ids=[third, untagged])]), self.company)
+        catalog = CatalogService(self.db)
+        home = catalog.home(self.company)["sections"][0]
+        self.assertEqual([str(item["id"]) for item in home["products"]], [third, self.product_id, second])
+        listed = catalog.list(company_id=self.company, label=code)["products"]
+        self.assertEqual([str(item["id"]) for item in listed], [third, self.product_id, second])
+        with self.assertRaises(ValueError):
+            StorefrontSectionInput(section_key="cats", section_type="categories", title="Cats", sort_order=1,
+                                   configuration={"source_label": code})
+
     def test_company_and_variant_boundaries(self):
         from app.schemas.inventory import BulkVendorMapping
         with self.assertRaises(HTTPException):
@@ -381,8 +469,8 @@ class InventoryDatabaseTests(unittest.TestCase):
         self.assertEqual(used.exception.status_code, 409)
         self.db.execute(self.text("""update invoices set document_data='{"lines":[]}'::jsonb where id=:id"""), {"id": invoice})
         params["data"] = json.dumps([{"product_id": self.product_id}])
-        self.db.execute(self.text("""insert into purchases(company_id,vendor_party_id,purchase_date,subtotal,gst_total,total,line_items)
-            values(:company,:party,current_date,0,0,0,cast(:data as jsonb))"""), params)
+        self.db.execute(self.text("""insert into purchases(company_id,vendor_party_id,bill_number,purchase_date,subtotal,gst_total,total,line_items)
+            values(:company,:party,'RAW-1',current_date,0,0,0,cast(:data as jsonb))"""), params)
         with self.assertRaises(HTTPException) as used:
             self.service.delete_product(self.product_id)
         self.assertEqual(used.exception.status_code, 409)

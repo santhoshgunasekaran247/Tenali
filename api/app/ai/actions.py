@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from app.ai.schemas import ReadAssistantOutput
 from app.schemas.accounts import AccountCreate, AccountUpdate, AccountTransactionCreate, BusinessPaymentCreate, TransactionReverseCreate
@@ -70,6 +71,8 @@ class AccountUpdateDraft(AccountUpdate):
     holder_name: str | None = Field(default=None, max_length=200)
     phone: str | None = Field(default=None, max_length=50)
     email: str | None = Field(default=None, max_length=200)
+    # Linking UPI to a bank is a setup choice made on the Money accounts screen, not through assistant drafts.
+    deposits_into_account_id: SkipJsonSchema[None] = Field(default=None, exclude=True)
 
 
 class TransactionCreateDraft(AccountTransactionCreate):
@@ -81,6 +84,14 @@ class TransactionCreateDraft(AccountTransactionCreate):
     description: str = Field(min_length=1, max_length=1000)
 
 
+class ExpenseDraft(BusinessPaymentCreate):
+    # The server resolves the ledger from expense_type; the AI never supplies raw ledger UUIDs.
+    expense_ledger_account_id: SkipJsonSchema[UUID | None] = Field(default=None, exclude=True)
+    expense_type: str | None = Field(default=None, max_length=100, description=(
+        "Plain expense type the user named, e.g. Rent, Salaries, Electricity. Needed once the books are on; "
+        "the server matches it to an approved expense ledger. Never invent one."))
+
+
 class BusinessPaymentDraft(BusinessPaymentCreate):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     purpose: Literal["purchase", "billing", "expense"]
@@ -89,6 +100,9 @@ class BusinessPaymentDraft(BusinessPaymentCreate):
     reference: str | None = Field(default=None, max_length=200)
     notes: str = Field(min_length=1, max_length=1000)
     create_borrowing: bool
+    expense_ledger_account_id: SkipJsonSchema[UUID | None] = Field(default=None, exclude=True)
+    expense_type: str | None = Field(default=None, max_length=100, description=ExpenseDraft.model_fields["expense_type"].description)
+    expense_type: str | None = Field(default=None, max_length=100, description=ExpenseDraft.model_fields["expense_type"].description)
 
 
 class TransactionReverseDraft(TransactionReverseCreate):
@@ -189,6 +203,7 @@ class PurchaseBundleDraft(BaseModel):
     store_name: str = Field(default="", max_length=120)
     store_id: UUID | None = None
     purchase_date: date | None = None
+    bill_number: str | None = Field(default=None, max_length=200)
     payment_mode: str = Field(default="", max_length=50)
     account_name: str = Field(default="", max_length=200)
     account_id: UUID | None = None
@@ -222,7 +237,8 @@ class Action:
     @property
     def high_impact(self):
         return self.key in {"invoice_cancel", "purchase_cancel", "product_delete", "transaction_delete",
-                            "account_transaction_reverse", "product_merge", "stock_transfer_reverse", "receivable_status"}
+                            "account_transaction_reverse", "product_merge", "stock_transfer_reverse", "receivable_status",
+                            "refund_settle"}
 
     @property
     def company_wide(self):
@@ -239,8 +255,9 @@ class Action:
 
 
 ACTIONS = {action.key: action for action in (
-    Action("expense_create", "/accounts", BusinessPaymentCreate, None,
-           "Draft an expense payment, not a purchase payment. Requires amount, source account, mode, date and explicit borrowing choice."),
+    Action("expense_create", "/accounts", ExpenseDraft, None,
+           "Draft an expense payment, not a purchase payment. Requires amount, source account, mode, date and explicit borrowing choice. "
+           "Once the books are on, set expense_type to the user's expense type (e.g. Rent) and leave reference/party empty."),
     Action("purchase_create", "/purchases", PurchaseCreate, None,
            "Draft a purchase bill with lines/store/vendor/payment/received_now. Existing service computes taxes and inventory later; never separately duplicate stock."),
         Action("purchase_bundle_create", "/purchases", PurchaseBundleDraft, None,
@@ -251,7 +268,8 @@ ACTIONS = {action.key: action for action in (
            "Prepare a customer quotation only; no invoice, stock, receivable, account transaction or payment."),
     Action("party_create", "/parties", PartyCreateDraft, None, "Draft a vendor/customer record, clarify possible duplicates."),
     Action("party_update", "/parties", PartyUpdateDraft, "parties", "Draft a patch to a resolved vendor/customer. Only supplied fields change."),
-    Action("product_create", "/inventory", ProductInput, None, "Draft a product. No stock is added by product creation."),
+    Action("product_create", "/inventory", ProductInput, None,
+           "Draft a product. No stock is added by product creation. tags are the product's labels (any name, e.g. Best seller, Specials); each label can be a home-page section. inventory_purpose own_use only for things the business keeps for itself (never sold, hidden online)."),
     Action("product_update", "/inventory", ProductInput, "products",
            "Draft a full product replacement, not a patch. Preserve all existing fields; ask the user to review omitted/defaulted fields."),
     Action("stock_adjust", "/inventory", StockAdjustment, "products", "Draft an explicit IN/OUT stock adjustment with store, quantity and reason."),
@@ -268,10 +286,10 @@ ACTIONS = {action.key: action for action in (
            "Separate high-impact deletion of one resolved transaction with existing dependency analysis. No reset-all, invoice deletion, administrative changes or online-order deletion."),
     Action("account_create", "/accounts", AccountCreateDraft, None, "Create an account with explicit opening balance and company-account choice."),
     Action("account_update", "/accounts", AccountUpdateDraft, "accounts", "Patch supplied account fields only; opening balances cannot change after transactions."),
-    Action("account_transaction_create", "/accounts", TransactionCreateDraft, None, "Post one manual inflow/outflow/transfer. Do not duplicate invoice, purchase or borrowing payments."),
+    Action("account_transaction_create", "/accounts", TransactionCreateDraft, None, "Post one manual inflow/outflow/transfer. When cash ledger posting is active, explicitly select counterpart_ledger_account_id for a one-sided flow; never guess it. Do not duplicate invoice, purchase or borrowing payments."),
     Action("account_transaction_reverse", "/accounts", TransactionReverseDraft, "account_transactions", "Reverse one transaction through the existing linked-ledger workflow; never reverse a reversal."),
     Action("borrowing_create", "/settlements", BorrowingDraft, None, "Party loan entry with explicit account-transaction choice; repay/collect cannot exceed outstanding."),
-    Action("refund_settle", "/settlements/refunds", RefundDraft, "refund_settlements", "Settle an existing pending cancellation refund in Accounts; no duplicate money entry."),
+    Action("refund_settle", "/settlements/refunds", RefundDraft, "refund_settlements", "Record an existing pending cancellation refund only after the full amount has actually moved; this does not transfer money.", version=3),
     Action("receivable_create", "/collections", ReceivableDraft, None, "Create a receivable with due date; invoice-linked amount/customer must match the invoice."),
     Action("receivable_status", "/collections", ReceivableStatusDraft, "receivables", "Separate high-impact ledger-derived status or bad-debt change; requires bad-debt reason. No fabricated settlement."),
     Action("receivable_reminder", "/collections", ReceivableReminderDraft, "receivables", "Record a reminder and next date in existing history. Does not send messages to the customer."),
@@ -294,7 +312,7 @@ ACTIONS = {action.key: action for action in (
     Action("movement_attribute", "/inventory", ExternalMovementSource, "stock_movements", "Re-attribute only movements whose invoice/purchase source is missing; never change quantity or balances."),
     Action("report_export", "/reports", ReportDraft, None, "Prepare one private CSV download of transactions/journal/sales/purchases/AR/AP. Explicit date range or aging as_of required. No export content goes into chat or the immutable outcome."),
     Action("gst_reconcile", "/reports", GSTReconcileDraft, None, "Reconcile normalized GSTR-2B CSV (up to 12000 characters) against purchases for explicit dates; private CSV working paper only, no filing or ITC determination."),
-    Action("business_payment_create", "/accounts", BusinessPaymentDraft, None, "Post a standalone business OUTFLOW with explicit purchase/billing/expense purpose and borrowing choice. Does NOT settle purchase bills or invoices; use purchase_payment/collection_payment for those."),
+    Action("business_payment_create", "/accounts", BusinessPaymentDraft, None, "Post a standalone business OUTFLOW with explicit purchase/billing/expense purpose and borrowing choice. Does NOT settle purchase bills or invoices; use purchase_payment/collection_payment for those. Once the books are on, only purpose=expense with expense_type is allowed."),
 )}
 
 

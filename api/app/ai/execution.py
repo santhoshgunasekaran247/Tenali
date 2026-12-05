@@ -119,9 +119,30 @@ class ExecutionService:
         if not row["validation"] or row["validation"].get("execution_contract") != 1:
             raise HTTPException(409, "This older approval cannot execute. Validate and approve a current business preview.")
         if ACTIONS[row["action_key"]].high_impact:
-            expected = row["validation"]["preview"]["confirm_text"]
+            expected = row["validation"]["preview"].get("confirm_text")
+            if not expected:
+                raise HTTPException(409, "This older approval requires a new review and confirmation.")
             if approval.confirm_text != expected:
                 raise HTTPException(422, f"Type {expected} exactly to confirm this high-impact operation.")
+        period_actions = {
+            "stock_adjust": "Manual inventory adjustment", "stock_transfer": "Stock transfer",
+            "stock_transfer_reverse": "Stock transfer", "collection_payment": "Collection payment",
+            "purchase_payment": "Purchase payment", "purchase_receive": "Purchase receipt",
+            "product_merge": "Product merge", "product_delete": "Product deletion",
+            "movement_attribute": "Movement attribution",
+            "account_transaction_create": "Account transaction",
+            "account_transaction_reverse": "Transaction reversal", "business_payment_create": "Business payment",
+            "expense_create": "Business payment", "borrowing_create": "Borrowing or settlement",
+            "invoice_cancel": "Document cancellation", "purchase_cancel": "Document cancellation",
+            "receivable_status": "Receivable status change",
+            "invoice_create": "Invoice posting", "purchase_create": "Purchase posting",
+            "purchase_bundle_create": "Purchase posting",
+            "refund_settle": "Refund settlement",
+            "transaction_delete": "Transaction deletion",
+        }
+        if row["action_key"] in period_actions:
+            from app.services.period_lock_service import lock_period_for_write
+            lock_period_for_write(self.db, self.scope["company"], period_actions[row["action_key"]])
         # Reference locks are held until business changes and the outcome commit together.
         for item in sorted(row["validation"]["snapshots"], key=lambda item: (item["table"], item["id"])):
             self.drafts.reference(item["table"], item["id"], lock=True, allow_inactive=item.get("allow_inactive", False))

@@ -25,3 +25,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Local scratch databases from ledger tests
+.borrowing-gl-test-*/
+*.tsbuildinfo

@@ -1,19 +1,25 @@
 """Tenant-scoped spreadsheet import and selected-record export."""
 import base64
+import hashlib
 import io
+import re
 import warnings
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from ipaddress import ip_address
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import bindparam, text
 
+from app.schemas.billing import InvoiceLineCreate
 from app.schemas.inventory import InventoryLookupCreate, ProductInput, VariantImageInput, VendorOfferInput
 from app.schemas.masters import HsnMasterCreate, HsnMasterUpdate
 from app.schemas.parties import PartyCreate, PartyUpdate
-from app.services.bulk_workbooks import FIELDS, MAX_LOOKUPS, MAX_ROWS, OFFER_FIELDS
+from app.schemas.purchases import PurchaseCreate
+from app.services.bulk_workbooks import FIELDS, MAX_LOOKUPS, MAX_ROWS, OFFER_FIELDS, PURCHASE_BILL_FIELDS
 from app.services.inventory_service import InventoryService
 from app.services.masters_service import MastersService
 from app.services.parties_service import PartiesService
@@ -47,6 +53,75 @@ def _names(value):
     if any(not name for name in names) or len({name.casefold() for name in names}) != len(names):
         raise HTTPException(422, "Use unique, nonempty names separated by |.")
     return names
+
+
+def _date(value, label):
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    raw = _text(value)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].*)?", raw):
+        raw = raw[:10]
+    for pattern in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(raw, pattern).date()
+        except ValueError:
+            continue
+    raise HTTPException(422, f"{label} must be a date such as 2025-04-15 or 15/04/2025.")
+
+
+def _amount(value, label, places="0.01"):
+    if value in (None, ""):
+        return None
+    try:
+        amount = Decimal(_text(value).replace(",", ""))
+    except InvalidOperation:
+        raise HTTPException(422, f"{label} must be a number.") from None
+    if not amount.is_finite() or amount < 0:
+        raise HTTPException(422, f"{label} must be zero or more.")
+    return amount.quantize(Decimal(places), rounding=ROUND_HALF_UP)
+
+
+def _flag(value, label):
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        return value
+    flag = {"true": True, "yes": True, "y": True, "1": True, "false": False, "no": False, "n": False, "0": False}.get(_text(value).lower())
+    if flag is None:
+        raise HTTPException(422, f"{label} must be TRUE or FALSE.")
+    return flag
+
+
+PURCHASE_KEY = ("supplier", "bill_number", "purchase_date")
+
+
+def purchase_bill_key(row):
+    parts = []
+    for field in PURCHASE_KEY:
+        value = row.get(field)
+        if field == "purchase_date":
+            try:
+                value = _date(value, field)
+            except HTTPException:
+                pass
+        parts.append(value.isoformat() if isinstance(value, date) else _text(value).casefold())
+    return tuple(parts)
+
+
+def group_purchase_rows(rows):
+    """Rows of one bill end up next to each other. A row with no supplier, bill number and date continues the bill above."""
+    bills, previous = {}, None
+    for row in rows:
+        row = dict(row)
+        if previous and all(row.get(field) in (None, "") for field in PURCHASE_KEY):
+            row.update({field: previous.get(field) for field in PURCHASE_KEY})
+        previous = row
+        bills.setdefault(purchase_bill_key(row), []).append(row)
+    return [row for bill in bills.values() for row in bill]
 
 
 def _image_url(value):
@@ -124,7 +199,19 @@ class BulkImport:
         result.update(party_types=["customer", "vendor", "customer_vendor", "friend", "employee", "other"],
                       pricing_modes=["price", "discount", "inherit"], booleans=["TRUE", "FALSE"],
                       image_entities=["product", "brand", "category"], record_types=["product", "child"],
-                      vendor_availability=["UNKNOWN", "AVAILABLE", "OUT_OF_STOCK", "ON_ORDER"])
+                      vendor_availability=["UNKNOWN", "AVAILABLE", "OUT_OF_STOCK", "ON_ORDER"],
+                      inventory_purposes=["for_sale", "own_use"], gst_treatments=["claim", "cost"],
+                      payment_modes=["cash", "bank", "upi", "card", "cheque"])
+        # Purchase lists are a convenience: a very large workspace gets a template without them rather than an error.
+        optional = {
+            "stores": "select name from stores where company_id=:company and is_active order by is_default desc,name,id",
+            "pay_out_accounts": """select nickname from accounts a where company_id=:company and is_active and party_id is null
+                and coalesce(to_jsonb(a)->>'payment_channel', account_type) in ('cash','bank') order by nickname,id""",
+            "products": "select name from products where company_id=:company and is_active order by name,id",
+        }
+        for key, query in optional.items():
+            values = self.db.execute(text(query + " limit :limit"), {"company": self.company_id, "limit": MAX_LOOKUPS + 1}).scalars().all()
+            result[key] = [str(value) for value in values] if len(values) <= MAX_LOOKUPS else []
         return result
 
     def _lookup(self, kind, name, description=""):
@@ -214,8 +301,10 @@ class BulkImport:
         current = self.inventory.detail(product_id) if product_id else None
         values = self._product_values(current) if current else {}
         fields = ("name", "sku", "description", "image_url", "image_background", "selling_price",
-                  "discount_percent", "pricing_mode", "is_active", "catalog_visible")
+                  "discount_percent", "pricing_mode", "is_active", "catalog_visible", "inventory_purpose")
         values.update(_changes(row, fields))
+        if values.get("inventory_purpose"):
+            values["inventory_purpose"] = _text(values["inventory_purpose"]).lower().replace(" ", "_").replace("-", "_")
         if _changes(row, ("image_url",)).get("image_url") is not None:
             values["image_url"] = _image_url(row["image_url"])
         filename = _text(row.get("image_file"))
@@ -386,7 +475,156 @@ class BulkImport:
                             {"image": image_url, "id": record_id, "company": self.company_id})
         return record_id
 
+    def _bill_values(self, rows):
+        """Bill-level columns, taken from whichever rows fill them. Rows of one bill must not disagree."""
+        bill = {}
+        for field in PURCHASE_BILL_FIELDS:
+            seen = {}
+            for row in rows:
+                value = row.get(field)
+                if value in (None, ""):
+                    continue
+                if field in {"purchase_date", "due_date"}:
+                    compare = _date(value, field)
+                elif field in {"cgst", "sgst", "igst", "bill_total", "amount_paid"}:
+                    compare = _amount(value, field)
+                else:
+                    compare = _text(value).casefold()
+                seen.setdefault(compare, value)
+            if len(seen) > 1:
+                raise HTTPException(422, f"The rows of this bill show different {field} values. Use one value for the whole bill.")
+            bill[field] = next(iter(seen.values()), None)
+        return bill
+
+    def _supplier(self, name, gstin):
+        rows = self.db.execute(text("""select id,party_type,is_active from parties
+            where company_id=:company and lower(legal_name)=lower(:name) limit 2"""),
+            {"company": self.company_id, "name": name}).mappings().all()
+        if len(rows) > 1:
+            raise HTTPException(422, f"More than one contact is called '{name}'. Rename one of them first.")
+        if rows:
+            if not rows[0]["is_active"] or rows[0]["party_type"] not in {"vendor", "customer_vendor"}:
+                raise HTTPException(422, f"'{name}' is not an active supplier. Open Contacts and make it a supplier.")
+            return str(rows[0]["id"])
+        party = PartyCreate(party_type="vendor", legal_name=name, gst_number=gstin.upper() if gstin else None)
+        return str(self.parties.create(self.company_id, party, commit=False)["id"])
+
+    def _purchase_store(self, name):
+        if not name:
+            return None
+        rows = self.db.execute(text("""select id from stores where company_id=:company and is_active
+            and (lower(name)=lower(:name) or lower(code)=lower(:name)) limit 2"""),
+            {"company": self.company_id, "name": name}).scalars().all()
+        if len(rows) != 1:
+            raise HTTPException(422, f"Store '{name}' was not found. Use a store name from the list.")
+        return str(rows[0])
+
+    def _pay_out(self, name):
+        rows = self.db.execute(text("""select id, coalesce(to_jsonb(a)->>'payment_channel', a.account_type) as channel
+            from accounts a where a.company_id=:company and a.is_active and a.party_id is null
+              and lower(a.nickname)=lower(:name) limit 2"""),
+            {"company": self.company_id, "name": name}).mappings().all()
+        if len(rows) != 1:
+            raise HTTPException(422, f"Account '{name}' was not found. Choose a cash or bank account from the list.")
+        return str(rows[0]["id"]), rows[0]["channel"]
+
+    def _purchase_line(self, row, vendor_id, prices):
+        name = _text(row.get("product"))
+        quantity = _amount(row.get("quantity"), "quantity", "0.001")
+        rate = _amount(row.get("rate"), "rate")
+        if not name or not quantity or rate is None:
+            raise HTTPException(422, "Every row needs product, quantity (more than 0) and rate.")
+        code = _text(row.get("hsn_code"))
+        if code:
+            self._hsn(code, _text(row.get("hsn_description")), row.get("gst_rate"))
+        matches = self.db.execute(text("""select id,name from products where company_id=:company and is_active
+            and (lower(name)=lower(:name) or sku=:name) limit 2"""), {"company": self.company_id, "name": name}).mappings().all()
+        if len(matches) > 1:
+            raise HTTPException(422, f"More than one product matches '{name}'. Use its SKU instead.")
+        includes_gst = bool(_flag(row.get("price_includes_gst"), "price_includes_gst"))
+        variant_name = _text(row.get("variant"))
+        if not matches:
+            if variant_name:
+                raise HTTPException(422, f"Product '{name}' does not exist yet, so it has no variant '{variant_name}'.")
+            if not code:
+                raise HTTPException(422, f"'{name}' is a new product, so hsn_code is required.")
+            selling = _amount(row.get("selling_price"), "selling_price")
+            if selling is not None:
+                prices[name.casefold()] = selling
+            return InvoiceLineCreate(description=name, hsn=code, quantity=quantity, rate=rate,
+                                     price_includes_gst=includes_gst, new_product=True)
+        product_id = str(matches[0]["id"])
+        variant_id = None
+        if variant_name:
+            variant_id = self.db.execute(text("""select id from product_variants where product_id=:product and is_active
+                and lower(variant_name)=lower(:name) limit 1"""), {"product": product_id, "name": variant_name}).scalar_one_or_none()
+            if not variant_id:
+                raise HTTPException(422, f"{matches[0]['name']} has no active variant called '{variant_name}'.")
+            variant_id = str(variant_id)
+        offer = self.db.execute(text("""select is_active from vendor_contributions where product_id=:product and vendor_id=:vendor
+            and variant_id is not distinct from cast(:variant as uuid) limit 1"""),
+            {"product": product_id, "vendor": vendor_id, "variant": variant_id}).scalar_one_or_none()
+        if offer is False:
+            raise HTTPException(422, f"This supplier is switched off for {matches[0]['name']}. Turn it back on in Product Inventory first.")
+        if offer is None:
+            # Buying from a new supplier links the supplier to the product, as adding a vendor offer would.
+            self.inventory.save_offer(product_id, VendorOfferInput(vendor_id=vendor_id, variant_id=variant_id, buying_price=rate),
+                                      commit=False)
+        return InvoiceLineCreate(product_id=product_id, variant_id=variant_id, description=matches[0]["name"], hsn=code,
+                                 quantity=quantity, rate=rate, price_includes_gst=includes_gst)
+
+    def purchase_bill(self, rows, reference=None):
+        """Record one supplier bill from its rows, exactly as the Purchases screen would."""
+        from app.services import document_posting
+
+        bill = self._bill_values(rows)
+        supplier, bill_number = _text(bill["supplier"]), _text(bill["bill_number"])
+        purchase_date = _date(bill["purchase_date"], "purchase_date")
+        if not supplier or not bill_number or not purchase_date:
+            raise HTTPException(422, "Each bill needs supplier, bill_number and purchase_date.")
+        books_start = self.db.execute(text("select books_start_date from companies where id=:company"),
+                                      {"company": self.company_id}).scalar()
+        if books_start and purchase_date < books_start:
+            raise HTTPException(422, f"purchase_date {purchase_date:%d %b %Y} is before your books started on "
+                                     f"{books_start:%d %b %Y}. Enter stock you already had in Opening holdings instead.")
+        vendor_id = self._supplier(supplier, _text(bill["supplier_gstin"]))
+        prices = {}
+        lines = [self._purchase_line(row, vendor_id, prices) for row in rows]
+        treatment = _text(bill["gst_treatment"]).lower()
+        if treatment not in {"", "claim", "cost"}:
+            raise HTTPException(422, "gst_treatment must be claim or cost.")
+        claim = {"claim": True, "cost": False}.get(treatment)
+        parts = {field: _amount(bill[field], field) for field in ("cgst", "sgst", "igst")}
+        split = {field: value or Decimal("0.00") for field, value in parts.items()} if any(
+            value is not None for value in parts.values()) else None
+        amount_paid = _amount(bill["amount_paid"], "amount_paid") or Decimal("0")
+        account_id, mode = None, _text(bill["payment_mode"]).lower() or None
+        if amount_paid > 0:
+            if not _text(bill["paid_from"]):
+                raise HTTPException(422, "amount_paid is more than 0, so choose paid_from: the cash or bank account it was paid from.")
+            account_id, channel = self._pay_out(_text(bill["paid_from"]))
+            mode = mode or ("cash" if channel == "cash" else "bank")
+        key = hashlib.sha256("|".join(purchase_bill_key(rows[0])).encode()).hexdigest()[:32]
+        payload = PurchaseCreate(
+            idempotency_key=f"bulk-{reference or uuid4().hex}-{key}"[:120],
+            store_id=self._purchase_store(_text(bill["store"])), vendor_party_id=vendor_id,
+            purchase_date=purchase_date, bill_number=bill_number, due_date=_date(bill["due_date"], "due_date"),
+            amount_paid=amount_paid, payment_mode=mode if amount_paid > 0 else None, account_id=account_id,
+            reference=_text(bill["reference"]) or None, notes=_text(bill["notes"]) or None,
+            receipt_type="PRODUCT", received_now=True, lines=lines)
+        expected = _amount(bill["bill_total"], "bill_total")
+        if expected is not None:
+            priced = document_posting.price_purchase(self.db, self.company_id, payload)
+            if Decimal(priced.total) != expected:
+                raise HTTPException(422, f"bill_total is {expected} but the items add up to {priced.total}. "
+                                         "Check quantity, rate, price_includes_gst and the HSN GST rates.")
+        purchase = document_posting.post_purchase(self.db, self.company_id, payload, claim=claim, split=split,
+                                                  new_product_selling_prices=prices or None)
+        return str(purchase["id"])
+
     def apply_row(self, kind, row, images=None):
+        if kind == "purchases":
+            return self.purchase_bill([row])
         if kind == "products":
             return self.product(row, images)
         if kind == "variants":
@@ -402,7 +640,7 @@ class BulkImport:
         raise HTTPException(422, "Invalid bulk record type.")
 
     def export_rows(self, kind, ids):
-        if kind not in FIELDS or kind == "images" or not ids or len(ids) > MAX_ROWS:
+        if kind not in FIELDS or kind in {"images", "purchases"} or not ids or len(ids) > MAX_ROWS:
             raise HTTPException(422, f"Select between 1 and {MAX_ROWS} records.")
         ids = list(dict.fromkeys(_id(value) for value in ids))
         if kind == "products":

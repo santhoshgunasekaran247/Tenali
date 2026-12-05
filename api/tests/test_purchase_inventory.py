@@ -30,6 +30,8 @@ class PurchaseInventoryTests(unittest.TestCase):
     def purchase(self, lines, **extra):
         from app.schemas.purchases import PurchaseCreate
         from app.services.purchases_service import PurchasesService
+        self.purchase_count = getattr(self, "purchase_count", 0) + 1
+        extra.setdefault("bill_number", f"SUP-INV-{self.purchase_count}")
         return PurchasesService(self.db).create_purchase(self.company, PurchaseCreate(
             vendor_party_id=self.party, purchase_date=date(2026, 11, 6), lines=lines, **extra))
 
@@ -88,7 +90,7 @@ class PurchaseInventoryTests(unittest.TestCase):
         from app.schemas.inventory import ProductInput, ProductMerge
         from app.schemas.purchases import PurchaseReceiptConfirm
         from app.services.purchases_service import PurchasesService
-        target = str(self.inventory.save_product(ProductInput(name="Copper rod", catalog_visible=False))["id"])
+        target = str(self.inventory.save_product(ProductInput(name="Copper rod", hsn_code="7408", catalog_visible=False))["id"])
         received = self.purchase([{"new_product": True, "description": "Copper rods", "hsn": "7408", "quantity": 4, "rate": 250}], received_now=True)
         draft = received["line_items"][0]["product_id"]
         pending = self.purchase([{"product_id": draft, "description": "x", "hsn": "7408", "quantity": 3, "rate": 260}])

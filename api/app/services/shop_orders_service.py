@@ -24,7 +24,7 @@ ONLINE_PARTY_SQL = "select id from parties where company_id=:company and system_
 
 
 def _order(db: Session, company_id: str, order_id: str, lock: bool = True) -> dict:
-    row = db.execute(text(f"select * from shop_orders where company_id=:company and id=:id {'for update' if lock else ''}"),
+    row = db.execute(text(f"select {ORDER_COLUMNS},shopper_id from shop_orders where company_id=:company and id=:id {'for update' if lock else ''}"),
                      {"company": company_id, "id": order_id}).mappings().first()
     if not row:
         raise HTTPException(404, "Order not found")
@@ -73,6 +73,8 @@ def post_prepaid_advance(db: Session, company_id: str, order: dict) -> None:
 
 
 def retry_advance(db: Session, company_id: str, order_id: str) -> dict:
+    from app.services.period_lock_service import lock_period_for_write
+    lock_period_for_write(db, company_id, "Online payment advance")
     order = _order(db, company_id, order_id)
     if order["payment_method"] != "prepaid" or not order["razorpay_payment_id"] or order["advance_transaction_id"]:
         raise HTTPException(409, "No pending advance to post for this order")
@@ -119,7 +121,7 @@ def _ensure_shipping_sac(db: Session, company_id: str, settings: dict) -> None:
                         {"company": company_id, "code": settings["shipping_sac"]}).scalar_one_or_none()
     if not exists:
         MastersService(db).create_hsn(HsnMasterCreate(code=settings["shipping_sac"], description="Shipping and delivery charges",
-                                                      gst_rate=settings["shipping_gst_rate"]), company_id)
+                                                      gst_rate=settings["shipping_gst_rate"]), company_id, commit=False)
 
 
 def _invoice_lines(order: dict, settings: dict) -> list[InvoiceLineCreate]:
@@ -169,11 +171,22 @@ def _create_order_invoice(db: Session, company_id: str, order: dict, *, invoice_
         shipping_name=address.get("name"), shipping_address=_address_text(address) or None, place_of_supply=supply,
         idempotency_key=f"shop-order:{order['id']}",
     )
+    from app.services import product_sale_ledger
+    if product_sale_ledger.ledger_goods_active(db, company_id):
+        # Fenced tenants value stock in the ledger; plain billing cannot issue their goods.
+        if order["payment_method"] == "prepaid":
+            raise HTTPException(409, "Prepaid online orders cannot yet be invoiced for a ledger-valued workspace; "
+                                     "use cash on delivery or pay at pickup")
+        result = product_sale_ledger.create_with_defaults(db, company_id, payload)
+        db.commit()
+        return result["invoice"]
     return BillingService(db).create_invoice(company_id, payload)
 
 
 def dispatch_order(db: Session, company_id: str, order_id: str, payload: DispatchInput) -> dict:
     """Goods leave the warehouse (or the ship-from store staff choose): book stock and create the invoice."""
+    from app.services.period_lock_service import lock_period_for_write
+    lock_period_for_write(db, company_id, "Online order invoice")
     order = _order(db, company_id, order_id)
     if order["invoice_id"]:
         return _order_out(db, company_id, order_id)
@@ -243,6 +256,8 @@ def mark_ready_for_pickup(db: Session, company_id: str, order_id: str) -> dict:
 
 def collect_pickup(db: Session, company_id: str, order_id: str, payload: CollectInput) -> dict:
     """Hand over at the shop. Pay-at-pickup creates the shop's invoice now; prepaid pickup only closes the order."""
+    from app.services.period_lock_service import lock_period_for_write
+    lock_period_for_write(db, company_id, "Pickup order invoice")
     order = _order(db, company_id, order_id)
     retrying = order["status"] == "collected" and not order["invoice_id"] and order["payment_method"] == "pay_at_pickup"
     if order["fulfilment_method"] != "pickup" or (order["status"] not in {"confirmed", "ready_for_pickup", "dispatched"} and not retrying):
@@ -314,6 +329,8 @@ def resolve_fulfilment_review(db: Session, company_id: str, order_id: str, paylo
 
 
 def cancel_order(db: Session, company_id: str, order_id: str, payload: OrderCancel) -> dict:
+    from app.services.period_lock_service import lock_period_for_write
+    lock_period_for_write(db, company_id, "Online order refund")
     order = _order(db, company_id, order_id)
     if order["invoice_id"]:
         raise HTTPException(409, "This order is invoiced; reverse its receipt and cancel the invoice from Billing instead")
@@ -368,6 +385,8 @@ def cancel_order(db: Session, company_id: str, order_id: str, payload: OrderCanc
 def record_cod_settlement(db: Session, company_id: str, payload: CodSettlementInput) -> dict:
     """Post a courier remittance as one collection per COD invoice, atomically with the settlement record."""
     from app.services.collection_ledger import lock_receivable, receipt_totals
+    from app.services.period_lock_service import lock_period_for_write
+    lock_period_for_write(db, company_id, "COD settlement")
     account = db.execute(text("select id from accounts where id=:id and company_id=:company and is_active"),
                          {"id": str(payload.account_id), "company": company_id}).scalar_one_or_none()
     if not account:
@@ -388,6 +407,8 @@ def record_cod_settlement(db: Session, company_id: str, payload: CodSettlementIn
         if not receivable_id:
             raise HTTPException(409, f"Order {str(item.order_id)[:8]} has no receivable to settle")
         receivable, invoice = lock_receivable(db, company_id, str(receivable_id))
+        if invoice and invoice.get("sales_gl_voucher_id"):
+            raise HTTPException(422, "COD collection on ledger-linked service invoices is not supported")
         if receivable["status"] == "BAD_DEBT":
             raise HTTPException(422, f"Order {str(item.order_id)[:8]} is written off; revert its status before settling")
         current, _ = receipt_totals(db, company_id, receivable, invoice)
@@ -406,19 +427,34 @@ def record_cod_settlement(db: Session, company_id: str, payload: CodSettlementIn
         {"company": company_id, "courier": payload.courier, "reference": payload.settlement_reference, "date": payload.settlement_date,
          "account": str(payload.account_id), "expected": expected, "received": received,
          "shortfall": payload.shortfall_reason if received < expected else None, "notes": payload.notes, "actor": _actor(db)}).scalar_one()
+    from app.services import sales_gst_test_guard
+    linked = {str(order["invoice_id"]) for order, _, _, _ in postings
+              if sales_gst_test_guard.linked_voucher(db, company_id, str(order["invoice_id"])) is not None}
+    if linked:
+        sales_gst_test_guard.require_collection_authorized(db, company_id)
     for order, receivable, invoice, amount in postings:
         payment = db.execute(text("""insert into receivable_payments(receivable_id,company_id,account_id,amount,payment_mode,idempotency_key,
                 reference,payment_date,notes)
-            values(:receivable,:company,:account,:amount,'cod_remittance',:key,:reference,:date,:notes) returning id"""),
+            values(:receivable,:company,:account,:amount,'cod_remittance',:key,:reference,:date,:notes)
+            returning id,receivable_id,company_id,account_id,amount,payment_mode,idempotency_key,reference,payment_date,notes,created_at"""),
             {"receivable": receivable["id"], "company": company_id, "account": str(payload.account_id), "amount": amount,
              "key": f"cod:{payload.courier}:{payload.settlement_reference}:{order['id']}", "reference": payload.settlement_reference,
-             "date": payload.settlement_date, "notes": f"COD remittance {payload.settlement_reference} ({payload.courier})"}).scalar_one()
-        db.execute(text("""insert into account_transactions(company_id,from_account_id,to_account_id,amount,payment_mode,reference,category,
+             "date": payload.settlement_date, "notes": f"COD remittance {payload.settlement_reference} ({payload.courier})"}).mappings().one()
+        transaction = db.execute(text("""insert into account_transactions(company_id,from_account_id,to_account_id,amount,payment_mode,reference,category,
                 description,transaction_date,source_type,source_id)
-            values(:company,null,:account,:amount,'cod_remittance',:reference,'sales_collection',:description,:date,'receivable_payment',:payment)"""),
+            values(:company,null,:account,:amount,'cod_remittance',:reference,'sales_collection',:description,:date,'receivable_payment',:payment)
+            returning id,from_account_id,to_account_id,amount,transaction_date,description"""),
             {"company": company_id, "account": str(payload.account_id), "amount": amount, "reference": payload.settlement_reference,
              "description": f"COD remittance for online order {str(order['id'])[:8]}", "date": payload.settlement_date,
-             "payment": str(payment)})
+             "payment": str(payment["id"])}).mappings().one()
+        if str(order["invoice_id"]) in linked:
+            sales_gst_test_guard.post_collection(db, company_id, str(order["invoice_id"]), payment, transaction)
+            # The ledger collection guard requires the saved submission evidence a manual collection would leave.
+            db.execute(text("""insert into posting_requests(company_id,operation,request_key,payload_hash,response)
+                values(:company,:operation,:key,encode(sha256(convert_to(:key,'UTF8')),'hex'),
+                       jsonb_build_object('id',cast(:payment as text)))"""),
+                {"company": company_id, "operation": f"receivable_collection:{receivable['id']}",
+                 "key": payment["idempotency_key"], "payment": str(payment["id"])})
         sync_receivable(db, company_id, receivable, invoice)
         db.execute(text("""insert into cod_settlement_items(settlement_id,company_id,order_id,invoice_id,amount)
             values(:settlement,:company,:order,:invoice,:amount)"""),

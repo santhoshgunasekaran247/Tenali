@@ -50,7 +50,7 @@ export function TransactionDeletionPanel() {
     <div className="deletion-block deletion-blockers">
       <h3><Trash2 size={16} aria-hidden="true" /> Erase all transactions</h3>
       <p>Removes every sale, purchase, payment, account entry, stock movement and online order record of this workspace and sets all stock to zero.
-        Products, customers, vendors, accounts, stores and settings are kept. Use this only to clear test data before going live.</p>
+        Products, customers, suppliers, accounts, stores and settings are kept. Use this only to clear test data before going live.</p>
       <button type="button" className="btn deletion-danger" onClick={() => setResetOpen(true)}>Review erase all</button>
     </div>
     {resetOpen ? <DeleteTransactionDialog kind="all" id={null} title="all transactions" onClose={() => setResetOpen(false)}

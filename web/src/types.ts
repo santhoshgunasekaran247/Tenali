@@ -116,6 +116,7 @@ export type OperationsDashboard = {
   refunds_pending?: RefundSummary | null;
 };
 export type RefundSummary = { customer_count: number; customer_amount: number; vendor_count: number; vendor_amount: number };
+export type RefundAsOfSummary = RefundSummary & { as_of: string; excluded_invalid_count: number; limitation: string };
 export type RefundSettlement = {
   id: string; direction: "PAY_CUSTOMER" | "RECEIVE_VENDOR"; document_type: "invoice" | "purchase"; document_id: string;
   document_number: string | null; amount: number; status: "PENDING" | "SETTLED"; reason: string | null;
@@ -168,6 +169,19 @@ export type InventoryProductInput = InventoryItemInput & {
   minimum_order_quantity: number;
   image_url: string | null; image_urls: string[]; image_background?: string | null; catalog_visible: boolean;
   best_seller: boolean; sru_special: boolean; home_order: number;
+  inventory_purpose?: "for_sale" | "own_use";
+};
+export type PurchaseRequestStatus = "requested" | "approved" | "rejected" | "purchased" | "cancelled";
+export type PurchaseRequestItem = { description: string; quantity: number; estimated_rate: number };
+export type PurchaseRequestInput = {
+  store_id: string; title: string; items: PurchaseRequestItem[]; estimated_amount?: number | null;
+  needed_by?: string | null; notes?: string | null;
+};
+export type PurchaseRequest = {
+  id: string; store_id: string; store_name: string; title: string; items: PurchaseRequestItem[];
+  estimated_amount: number; needed_by: string | null; notes: string | null; status: PurchaseRequestStatus;
+  decided_at: string | null; decision_note: string | null; purchase_id: string | null;
+  purchase_voucher: string | null; purchase_bill: string | null; purchase_total: number | null; created_at: string;
 };
 export type InventoryOfferInput = {
   vendor_id: string; variant_id: string | null; mrp: number | null; buying_price: number | null;
@@ -344,6 +358,7 @@ export interface CatalogListResponse {
   products: CatalogProduct[];
   selected_brand: Brand | null;
   selected_category: CatalogCategory | null;
+  selected_label?: { code: string; name: string } | null;
 }
 
 export type PartyType =
@@ -387,11 +402,21 @@ export type PartyUpdateInput = Partial<PartyCreateInput> & {
   is_active?: boolean;
 };
 
+export type PaymentChannel = "cash" | "upi" | "card" | "bank" | "other";
+
 export type Account = {
   id: string;
   company_id: string;
   nickname: string;
   account_type: string;
+  payment_channel?: PaymentChannel | null;
+  store_id?: string | null;
+  store_name?: string | null;
+  ledger_account_id?: string | null;
+  ledger_name?: string | null;
+  ledger_group?: string | null;
+  /** UPI accounts: the bank account the UPI QR pays straight into. */
+  deposits_into_account_id?: string | null;
   party_id?: string;
   holder_name?: string;
   phone?: string;
@@ -405,9 +430,38 @@ export type AccountListResponse = {
   items: Account[];
 };
 
+export type CardSettlementPendingItem = {
+  id: string;
+  nickname: string;
+  store_id?: string | null;
+  store_name?: string | null;
+  payment_channel: PaymentChannel;
+  to_receive: number | string;
+  last_settled_on?: string | null;
+};
+
+export type CardSettlementPending = { items: CardSettlementPendingItem[]; total_to_receive: number | string };
+
+export type CardSettlementInput = {
+  card_account_id: string;
+  bank_account_id?: string | null;
+  amount_received: number;
+  fee: number;
+  settlement_date?: string;
+  reference?: string | null;
+};
+
+export type CardSettlementResult = {
+  transfer_transaction_id?: string | null;
+  fee_transaction_id?: string | null;
+  still_to_receive: number | string;
+};
+
 export type AccountCreateInput = {
   nickname: string;
   account_type: string;
+  payment_channel?: PaymentChannel;
+  store_id?: string | null;
   party_id?: string;
   holder_name?: string;
   phone?: string;
@@ -418,6 +472,7 @@ export type AccountCreateInput = {
 
 export type AccountUpdateInput = Partial<AccountCreateInput> & {
   is_active?: boolean;
+  deposits_into_account_id?: string | null;
 };
 
 export type AccountTransaction = {
@@ -438,6 +493,7 @@ export type AccountTransaction = {
   source_id?: string;
   reversal_of_transaction_id?: string;
   is_reversed?: boolean;
+  is_pending_refund?: boolean;
   created_at: string;
 };
 
@@ -486,6 +542,7 @@ export type AuditJournalEntry = {
   source_id?: string;
   reversal_of_transaction_id?: string;
   is_reversed?: boolean;
+  is_pending_refund?: boolean;
   created_at: string;
 };
 
@@ -498,8 +555,11 @@ export type AuditJournalBucket = {
   net_flow: number;
 };
 
+export type AuditJournalPeriod =
+  "daily" | "weekly" | "monthly" | "quarterly" | "half_yearly" | "yearly" | "financial_yearly";
+
 export type AuditJournalResponse = {
-  period: "daily" | "weekly" | "monthly" | "yearly";
+  period: AuditJournalPeriod;
   from_date: string;
   to_date: string;
   items: AuditJournalEntry[];
@@ -516,6 +576,7 @@ export type AccountTransactionCreateInput = {
   category?: string;
   description?: string;
   transaction_date?: string;
+  counterpart_ledger_account_id?: string;
 };
 
 export type TransactionReverseCreateInput = {
@@ -607,6 +668,57 @@ export type BorrowingSummaryResponse = {
   items: BorrowingSummary[];
 };
 
+export type LoanSide = "borrow" | "lend";
+
+export type LoanTerm = {
+  party_id: string;
+  party_name: string;
+  side: LoanSide;
+  outstanding: number;
+  annual_rate: number;
+  monthly_instalment: number | null;
+  start_date: string | null;
+  notes: string | null;
+  interest_this_month: number;
+  suggested_principal: number | null;
+  suggested_interest: number | null;
+};
+
+export type BooksNextStep = "open" | "start_from_today" | "finish" | "done";
+
+export type BooksStatus = {
+  available: boolean;
+  can_manage: boolean;
+  books_on: boolean;
+  loans_in_books: boolean;
+  opened_from_setup: boolean;
+  started_from: string | null;
+  has_history: boolean;
+  trading?: boolean;
+  next_step: BooksNextStep;
+  standard_ledgers: { id: string | null; code: string; name: string; type: string; ready: boolean }[];
+  main_store: { id: string; name: string } | null;
+  money_accounts: { id: string; name: string; kind: string; store_name: string | null; is_main_bank: boolean;
+    ledger_name: string | null; linked: boolean; balance: number }[];
+  loan_accounts: { party_id: string; party_name: string; side: "asset" | "liability"; ledger_code: string; ledger_name: string;
+    annual_rate: number | null; monthly_instalment: number | null }[];
+};
+
+export type BooksStartPreview = {
+  start_date: string;
+  money_accounts: { id: string; name: string; store_name: string | null; balance: number; replace: boolean }[];
+  stock: { store_name: string; product_name: string; quantity: number; unit_cost: number; value: number }[];
+  customer_dues: number;
+  supplier_dues: number;
+  loans: { party_id: string; party_name: string; side: LoanSide; outstanding: number }[];
+  what_we_own: number;
+  what_we_owe: number;
+  owners_share: number;
+  problems: string[];
+  can_start: boolean;
+  confirmation: string;
+};
+
 export type BusinessPaymentCreateInput = {
   idempotency_key?: string;
   attachments?: AttachmentInput[];
@@ -619,6 +731,7 @@ export type BusinessPaymentCreateInput = {
   notes?: string;
   transaction_date?: string;
   create_borrowing?: boolean;
+  expense_ledger_account_id?: string;
 };
 
 export type BusinessPaymentResponse = {
@@ -680,6 +793,23 @@ export type ReceivablePayment = {
   payment_date: string;
   notes?: string;
   created_at: string;
+};
+
+export type TestGstCollection = {
+  id: string;
+  transaction_id: string;
+  account_name: string;
+  amount: string;
+  payment_date: string;
+  payment_mode: string;
+  reference: string | null;
+  reversed_at: string | null;
+  reversal_date: string | null;
+};
+
+export type TestGstCollectionList = {
+  items: TestGstCollection[];
+  next_cursor: string | null;
 };
 
 export type ReceivableStatusUpdateInput = {
@@ -766,6 +896,8 @@ export type Invoice = {
   document_data?: InvoiceDocument | null;
   cancelled_at?: string | null;
   cancellation_reason?: string | null;
+  sales_gl_voucher_id?: string | null;
+  test_sales_gst_voucher_id?: string | null;
 };
 
 export type InvoiceListResponse = {
@@ -843,6 +975,13 @@ export type InvoiceCreateInput = {
   place_of_supply?: string;
 };
 
+export type PurchaseGstReview = {
+  treatment: "recoverable_input_tax" | "nonrecoverable_cost";
+  cgst: string;
+  sgst: string;
+  igst: string;
+};
+
 export type Purchase = {
   id: string;
   company_id: string;
@@ -870,6 +1009,8 @@ export type Purchase = {
   received_notes?: string;
   status: string;
   created_at: string;
+  gst_review?: PurchaseGstReview | null;
+  test_purchase_gst_voucher_id?: string | null;
 };
 
 export type PurchaseListResponse = {
@@ -896,6 +1037,7 @@ export type PurchaseCreateInput = {
   notes?: string;
   receipt_type?: "PRODUCT" | "STOCK" | "SERVICE";
   received_now?: boolean;
+  gst_review?: PurchaseGstReview;
 };
 
 export type PurchasePaymentCreateInput = {
@@ -920,6 +1062,10 @@ export type PurchasePayment = {
   payment_date: string;
   notes?: string;
   created_at: string;
+  reversed_at?: string | null;
+  reversal_date?: string | null;
+  test_gst_transaction_id?: string | null;
+  account_name?: string | null;
 };
 
 export type PurchasePaymentListResponse = {

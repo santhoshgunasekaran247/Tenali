@@ -10,13 +10,12 @@ HEADERS = {"Cache-Control": "no-store", "Vary": "Host", "X-Content-Type-Options"
 
 @router.get("/api/seo/metadata", include_in_schema=False)
 def metadata(request: Request, path: str = Query(max_length=4000)):
-    with SessionLocal() as db:
-        try:
-            page = build_page(db, request, path)
-        except HTTPException as error:
-            if error.status_code != 404:
-                raise
-            page = unavailable(404, "Page not found")
+    try:
+        page = build_page(request, path)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        page = unavailable(404, "Page not found")
     return JSONResponse(page.metadata(), status_code=page.status, headers=HEADERS)
 
 
@@ -25,19 +24,19 @@ def document(request: Request, path: str):
     url = "/" + path
     if request.url.query:
         url += "?" + request.url.query
-    with SessionLocal() as db:
-        try:
-            if path == "robots.txt":
+    try:
+        if path == "robots.txt":
+            with SessionLocal() as db:
                 _, base, _ = context(db, request, "/")
-                body = ("User-agent: *\nDisallow: /api/\nDisallow: /seo/\n"
-                        f"Sitemap: {base}/sitemap.xml\n")
-                return Response(body, media_type="text/plain", headers=HEADERS)
-            if path == "sitemap.xml" or path.endswith("/sitemap.xml"):
-                return Response(sitemap(db, request, url), media_type="application/xml", headers=HEADERS)
-            page = build_page(db, request, url)
-        except HTTPException as error:
-            if error.status_code not in {403, 404}:
-                raise
-            page = unavailable(404, "Page not found")
+            body = ("User-agent: *\nDisallow: /api/\nDisallow: /seo/\n"
+                    f"Sitemap: {base}/sitemap.xml\n")
+            return Response(body, media_type="text/plain", headers=HEADERS)
+        if path == "sitemap.xml" or path.endswith("/sitemap.xml"):
+            return Response(sitemap(request, url), media_type="application/xml", headers=HEADERS)
+        page = build_page(request, url)
+    except HTTPException as error:
+        if error.status_code not in {403, 404}:
+            raise
+        page = unavailable(404, "Page not found")
     headers = {**HEADERS, "X-Robots-Tag": "index, follow" if page.indexable else "noindex, follow"}
     return HTMLResponse(render_document(page, web_template(), url), status_code=page.status, headers=headers)

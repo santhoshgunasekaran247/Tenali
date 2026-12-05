@@ -1,0 +1,118 @@
+"""Unverified draft tests for restricted nested security-definer callers."""
+import secrets
+from uuid import uuid4
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+import test_099_inventory_writer_fence_owned_postgres as support
+
+
+class InventoryNestedDefinerTests(support.InventoryWriterFenceTests):
+    revision_target = "100_inventory_quarantine_fence"
+
+    def test_nested_definers_do_not_erase_restricted_session(self):
+        store, product = self.product()
+        voucher = uuid4()
+        with self.session() as db:
+            db.execute(text("""insert into gl_vouchers
+                (id,company_id,voucher_date,description,source_type,source_id,payload_hash)
+                values(:id,:company,current_date,'Draft','test',:source,repeat('a',64))"""),
+                {"id": voucher, "company": self.company, "source": str(voucher)})
+            review = self.create_review(db)
+        self.allowlist()
+        role = "inventory_nested_" + uuid4().hex
+        password = secrets.token_hex(24)
+        with self.engine.begin() as conn:
+            self.fence(conn, review)
+            other_store, other_product = uuid4(), uuid4()
+            conn.execute(text("""insert into stores(id,company_id,code,name,kind,holds_stock,is_default)
+                values(:id,:company,'OTHER','Other','offline',true,true)"""),
+                {"id": other_store, "company": self.other})
+            conn.execute(text("""insert into products(id,company_id,portal_product_id,name)
+                values(:id,:company,:portal,'Other product')"""),
+                {"id": other_product, "company": self.other, "portal": str(other_product)})
+            conn.execute(text(f"create role {role} login noinherit nosuperuser nobypassrls password '{password}'"))
+            conn.execute(text("""
+                create function public.inventory_nested_owner_test(c uuid,s uuid,p uuid,v uuid,a uuid,kind text)
+                returns void language plpgsql security definer set search_path=pg_catalog,public as $$
+                begin
+                    if kind='stock' then
+                        insert into public.stock_balances(company_id,store_id,product_id,quantity)
+                            values(c,s,p,1);
+                    else
+                        insert into public.gl_lines(company_id,voucher_id,line_no,account_id,debit,credit)
+                            values(c,v,1,a,1,0);
+                    end if;
+                end $$;
+                revoke all on function public.inventory_nested_owner_test(uuid,uuid,uuid,uuid,uuid,text) from public;
+                grant execute on function public.inventory_nested_owner_test(uuid,uuid,uuid,uuid,uuid,text)
+                    to tenali_runtime;
+                create function public.inventory_nested_runtime_test(c uuid,s uuid,p uuid,v uuid,a uuid,kind text)
+                returns void language plpgsql security definer set search_path=pg_catalog,public as $$
+                begin
+                    if current_user <> 'tenali_runtime' then raise exception 'Unexpected owner'; end if;
+                    perform public.inventory_nested_owner_test(c,s,p,v,a,kind);
+                end $$;
+                grant create on schema public to tenali_runtime;
+                alter function public.inventory_nested_runtime_test(uuid,uuid,uuid,uuid,uuid,text)
+                    owner to tenali_runtime;
+                revoke create on schema public from tenali_runtime;
+                revoke all on function public.inventory_nested_runtime_test(uuid,uuid,uuid,uuid,uuid,text) from public;
+            """))
+            for login in (role, self.role):
+                conn.execute(text(f"""grant execute on function
+                    public.inventory_nested_runtime_test(uuid,uuid,uuid,uuid,uuid,text) to {login}"""))
+        outsider = create_engine(self.engine.url.set(username=role, password=password),
+                                 connect_args={"hostaddr": "127.0.0.1", "sslmode": "disable"},
+                                 hide_parameters=True)
+        try:
+            for engine in (self.scoped, outsider):
+                for tenant in (self.company, self.other):
+                    for kind in ("stock", "ledger"):
+                        with self.subTest(login=engine.url.username, tenant=tenant, kind=kind), Session(engine) as db:
+                            db.execute(text("select set_config('app.tenant_id',:company,true)"),
+                                       {"company": str(tenant)})
+                            self.assertEqual(db.execute(text("select current_setting('role')")).scalar_one(), "none")
+                            with self.assertRaises(DBAPIError) as error, db.begin_nested():
+                                db.execute(text("select public.inventory_nested_runtime_test(:c,:s,:p,:v,:a,:kind)"),
+                                           {"c": self.company, "s": store, "p": product, "v": voucher,
+                                            "a": self.asset, "kind": kind})
+                            self.assertIn("quarantin" if tenant == self.company else "tenant context mismatch",
+                                          str(error.exception).lower())
+            with Session(outsider) as db:
+                db.execute(text("select set_config('app.tenant_id',:company,true)"),
+                           {"company": str(self.other)})
+                db.execute(text("select public.inventory_nested_runtime_test(:c,:s,:p,:v,:a,'stock')"),
+                           {"c": self.other, "s": other_store, "p": other_product,
+                            "v": voucher, "a": self.asset})
+                db.rollback()
+            with Session(outsider) as db:
+                db.execute(text("select set_config('app.tenant_id','',true)"))
+                with self.assertRaises(DBAPIError) as error, db.begin_nested():
+                    db.execute(text("select public.inventory_nested_runtime_test(:c,:s,:p,:v,:a,'stock')"),
+                               {"c": self.company, "s": store, "p": product, "v": voucher, "a": self.asset})
+                self.assertIn("tenant context required", str(error.exception).lower())
+            with Session(outsider) as db:
+                db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+                db.execute(text("select set_config('app.tenant_id',:company,true)"),
+                           {"company": str(self.company)})
+                with self.assertRaises(DBAPIError) as error:
+                    db.execute(text("select public.inventory_nested_runtime_test(:c,:s,:p,:v,:a,'stock')"),
+                               {"c": self.company, "s": store, "p": product, "v": voucher, "a": self.asset})
+                self.assertIn("READ COMMITTED", str(error.exception))
+                db.rollback()
+        finally:
+            outsider.dispose()
+            with self.engine.begin() as conn:
+                conn.execute(text("drop function public.inventory_nested_runtime_test(uuid,uuid,uuid,uuid,uuid,text)"))
+                conn.execute(text("drop function public.inventory_nested_owner_test(uuid,uuid,uuid,uuid,uuid,text)"))
+                conn.execute(text(f"drop role {role}"))
+        with self.engine.connect() as conn:
+            self.assertEqual(conn.execute(text("""select count(*) from stock_balances
+                where company_id=:company and product_id=:product"""),
+                {"company": self.company, "product": product}).scalar_one(), 0)
+            self.assertEqual(conn.execute(text("""select count(*) from gl_lines
+                where company_id=:company and voucher_id=:voucher"""),
+                {"company": self.company, "voucher": voucher}).scalar_one(), 0)

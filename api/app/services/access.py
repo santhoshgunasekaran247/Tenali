@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 SUPER_ROLES = {"owner", "admin"}
 MODULES = ("billing", "purchases", "inventory", "receivables", "accounts", "settlements", "reports", "parties", "masters", "orders")
+ACCOUNTANT_MODULES = ("accounts", "purchases", "reports", "settlements")
 # Request path prefix (after /api) -> module. Paths not listed are open to every signed-in member.
 PATH_MODULES = (
     ("/billing", "billing"), ("/purchases", "purchases"), ("/inventory", "inventory"), ("/collections", "receivables"),
@@ -30,8 +31,15 @@ def allowed_stores(identity: dict | None) -> list[str] | None:
     return [str(store) for store in stores] if stores is not None else None
 
 
-def check_module(identity: dict, path: str) -> None:
+def check_module(identity: dict, path: str, *, method: str | None = None) -> None:
     if is_super(identity) or identity.get("modules") is None:
+        return
+    # Billing and buying need the HSN, contact and product lists, even for members who cannot open those screens.
+    if (method in {"GET", "HEAD"} and {"billing", "purchases"} & set(identity["modules"])
+            and path in {"/parties", "/masters/hsn", "/inventory/products"}):
+        return
+    # Counter staff pick the store's payment account while billing or collecting; the list is filtered for them.
+    if path == "/accounts" and method in {"GET", "HEAD"} and {"billing", "receivables"} & set(identity["modules"]):
         return
     for prefix, module in PATH_MODULES:
         if path == prefix or path.startswith(prefix + "/"):

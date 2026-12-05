@@ -27,7 +27,8 @@ export function productPayload(product: InventoryProduct): InventoryProductInput
     minimum_order_quantity: product.minimum_order_quantity,
     hsn_code: product.hsn_code, image_url: product.image_url, image_urls: (product.image_urls || "").split("|").filter(Boolean),
     image_background: product.image_background || "#ffffff",
-    catalog_visible: product.catalog_visible, best_seller: product.best_seller, sru_special: product.sru_special, home_order: product.home_order };
+    catalog_visible: product.catalog_visible, best_seller: product.best_seller, sru_special: product.sru_special, home_order: product.home_order,
+    inventory_purpose: product.inventory_purpose || "for_sale" };
 }
 
 export const inventoryMoney = (value: number | null | undefined) => value == null ? "-" : `INR ${Number(value).toLocaleString("en-IN", {minimumFractionDigits:2,maximumFractionDigits:2})}`;
@@ -183,24 +184,39 @@ export function ProductEditor({ product, variant, variantMode = false, lookups, 
       <label>{variantMode?"Variant Name":"Product Name"}<input required={!variantMode} maxLength={200} value={variantMode?draft.variant_name:draft.name} onChange={event=>patch(variantMode?{variant_name:event.target.value}:{name:event.target.value})}/></label>
       <label>Item Name<input maxLength={200} value={draft.item_name||""} onChange={event=>patch({item_name:event.target.value})}/></label>
       <label>SKU<input maxLength={100} value={draft.sku||""} onChange={event=>patch({sku:event.target.value})}/></label>
-      {!variantMode?<div className="company-field-wide">
-        <label>Product labels<select multiple size={Math.min(7, Math.max(3, tagOptions.length))} value={draft.tags || []}
-          onChange={event=>{
-            const tags = Array.from(event.currentTarget.selectedOptions, option=>option.value);
-            if (tags.length > 30) { setError("Select at most 30 product labels."); return; }
-            setError(""); patch({tags});
-          }}>
-          {tagOptions.map(tag=><option key={tag.toLocaleLowerCase()} value={tag}>{tag}</option>)}
-        </select></label>
-        <label>New label<input maxLength={80} value={newTag} onChange={event=>setNewTag(event.target.value)} /></label>
-        <button type="button" className="ops-link-btn" disabled={!newTag.trim() || (draft.tags || []).length >= 30}
-          onClick={()=>{
-            const name = newTag.trim();
-            const existing = tagOptions.find(tag=>tag.toLocaleLowerCase()===name.toLocaleLowerCase()) || name;
-            if (!(draft.tags || []).some(tag=>tag.toLocaleLowerCase()===existing.toLocaleLowerCase())) patch({tags:[...(draft.tags || []), existing]});
-            setNewTag("");
-          }}>Add label</button>
-        <span className="ops-copy-note">Select up to 30 labels (on desktop, use Ctrl or Command to select more than one). New labels are created when the product is saved.</span>
+      {!variantMode?<label>What is this item for?<select value={draft.inventory_purpose||"for_sale"}
+        onChange={event=>patch(event.target.value==="own_use"
+          ?{inventory_purpose:"own_use",catalog_visible:false,best_seller:false,sru_special:false}
+          :{inventory_purpose:"for_sale"})}>
+        <option value="for_sale">For sale to customers</option>
+        <option value="own_use">For our own use (furniture, tools, supplies) — not sold</option>
+      </select><small>Own-use items are still counted in each store's stock so you know what you have, but they
+        cannot be billed and never show on the website.</small></label>:null}
+      {!variantMode?<div className="inventory-wide inventory-chip-group" role="group" aria-label="Product labels">
+        <strong>Product labels</strong>
+        <div className="inventory-chips">
+          {[...tagOptions, ...(draft.tags || []).filter(tag=>!tagOptions.some(option=>option.toLocaleLowerCase()===tag.toLocaleLowerCase()))].map(tag=>{
+            const checked = (draft.tags || []).some(selected=>selected.toLocaleLowerCase()===tag.toLocaleLowerCase());
+            return <label key={tag.toLocaleLowerCase()} className="inventory-chip"><input type="checkbox" checked={checked}
+              onChange={event=>{
+                const current = draft.tags || [];
+                if (event.target.checked && current.length >= 30) { setError("Select at most 30 product labels."); return; }
+                setError(""); patch({tags: event.target.checked ? [...current, tag] : current.filter(selected=>selected.toLocaleLowerCase()!==tag.toLocaleLowerCase())});
+              }} />{tag}</label>;
+          })}
+          {!tagOptions.length && !(draft.tags || []).length ? <span className="ops-copy-note">No labels yet.</span> : null}
+        </div>
+        <div className="inventory-inline-add">
+          <input aria-label="New label" placeholder="New label, e.g. Festive" maxLength={80} value={newTag} onChange={event=>setNewTag(event.target.value)} />
+          <button type="button" className="btn light" disabled={!newTag.trim() || (draft.tags || []).length >= 30}
+            onClick={()=>{
+              const name = newTag.trim();
+              const existing = tagOptions.find(tag=>tag.toLocaleLowerCase()===name.toLocaleLowerCase()) || name;
+              if (!(draft.tags || []).some(tag=>tag.toLocaleLowerCase()===existing.toLocaleLowerCase())) patch({tags:[...(draft.tags || []), existing]});
+              setNewTag("");
+            }}>Add label</button>
+        </div>
+        <small>Tick up to 30 labels. New labels are created when the product is saved. In Storefront Design a label can become a home page section (like “Best seller”) and a menu link.</small>
       </div>:null}
       {!variantMode?<>{([["brands", "brand_id", "Brand"], ["categories", "category_id", "Category"]] as const).map(([kind, field, label]) =>
         <label key={kind}>{label}<input list={`${draftKey}${kind}`} maxLength={150} value={lookupNames[kind]}
@@ -215,27 +231,37 @@ export function ProductEditor({ product, variant, variantMode = false, lookups, 
               : { [field]: id });
           }} /><datalist id={`${draftKey}${kind}`}>{lookupOptions[kind].map(entry => <option key={entry.id} value={entry.name}/>)}</datalist>
           <small>New {label.toLowerCase()} names are created when you save the product.</small></label>)}
+        <div className="inventory-field-with-action">
+          <label>HSN / SAC{gstRegistered && !product ? " (required)" : ""}<select required={gstRegistered && !product} value={draft.hsn_code||""} onChange={event=>patch({hsn_code:event.target.value||null})}><option value="">Not set</option>{draft.hsn_code&&!hsnOptions.some(item=>item.code===draft.hsn_code)?<option value={draft.hsn_code}>{draft.hsn_code} (inactive)</option>:null}{hsnOptions.map(item=><option key={item.id} value={item.code}>{item.code} - {item.description} ({item.gst_rate}%)</option>)}</select></label>
+          <button type="button" className="ops-link-btn" onClick={()=>setShowNewHsn(!showNewHsn)}>{showNewHsn ? "Cancel new HSN / SAC" : "+ Create HSN / SAC"}</button>
+        </div>
         {lookupNames.brands.trim() && !lookupOptions.brands.some(entry => entry.name.toLowerCase() === lookupNames.brands.trim().toLowerCase()) && !draft.brand_id ?
-          <label>New brand description (optional)<textarea maxLength={2000} value={brandDescription} onChange={event=>setBrandDescription(event.target.value)}/></label> : null}
-        <label>Additional categories<select multiple size={Math.min(7, Math.max(3, lookupOptions.categories.length))}
-          value={draft.category_ids || []} onChange={event=>{
-            const ids = Array.from(event.currentTarget.selectedOptions, option=>option.value);
-            if (ids.length > 30) { setError("Select at most 30 categories."); return; }
-            const primary = ids.includes(draft.category_id || "") ? draft.category_id : ids[0] || null;
-            setError(""); patch({ category_id: primary, category_ids: ids });
-            setLookupNames(previous => ({ ...previous, categories: lookupOptions.categories.find(entry=>entry.id===primary)?.name || "" }));
-          }}>
-          {(draft.category_ids || []).filter(id=>!lookupOptions.categories.some(entry=>entry.id===id)).map(id=><option key={id} value={id}>{id} (inactive)</option>)}
-          {lookupOptions.categories.map(entry=><option key={entry.id} value={entry.id}>{entry.name}</option>)}
-        </select><small>Select multiple categories; the category above is the primary one.</small></label>
-        <label>HSN / SAC{gstRegistered && !product ? " (required)" : ""}<select required={gstRegistered && !product} value={draft.hsn_code||""} onChange={event=>patch({hsn_code:event.target.value||null})}><option value="">Not set</option>{draft.hsn_code&&!hsnOptions.some(item=>item.code===draft.hsn_code)?<option value={draft.hsn_code}>{draft.hsn_code} (inactive)</option>:null}{hsnOptions.map(item=><option key={item.id} value={item.code}>{item.code} - {item.description} ({item.gst_rate}%)</option>)}</select></label>
-        <div><button type="button" className="ops-link-btn" onClick={()=>setShowNewHsn(!showNewHsn)}>{showNewHsn ? "Cancel new HSN / SAC" : "Create HSN / SAC"}</button></div>
-        {showNewHsn ? <div className="inventory-wide">
+          <label className="inventory-wide">New brand description (optional)<textarea rows={2} maxLength={2000} value={brandDescription} onChange={event=>setBrandDescription(event.target.value)}/></label> : null}
+        {showNewHsn ? <div className="inventory-wide inventory-inline-form">
           <label>HSN / SAC code<input inputMode="numeric" maxLength={8} value={newHsn.code} onChange={event=>setNewHsn({...newHsn,code:event.target.value})}/></label>
           <label>Description<input maxLength={300} value={newHsn.description} onChange={event=>setNewHsn({...newHsn,description:event.target.value})}/></label>
           <label>GST rate (%)<input type="number" min="0" max="100" step="0.01" value={newHsn.gst_rate} onChange={event=>setNewHsn({...newHsn,gst_rate:event.target.value})}/></label>
           <button type="button" className="btn light" onClick={()=>void createHsn()}>Create and select</button>
-        </div> : null}</>:null}
+        </div> : null}
+        <div className="inventory-wide inventory-chip-group" role="group" aria-label="Additional categories">
+          <strong>Additional categories</strong>
+          <div className="inventory-chips">
+            {[...(draft.category_ids || []).filter(id=>!lookupOptions.categories.some(entry=>entry.id===id)).map(id=>({ id, name: `${id} (inactive)` })),
+              ...lookupOptions.categories].map(entry=>{
+              const current = draft.category_ids || [];
+              return <label key={entry.id} className="inventory-chip"><input type="checkbox" checked={current.includes(entry.id)}
+                onChange={event=>{
+                  const ids = event.target.checked ? [...current, entry.id] : current.filter(id=>id!==entry.id);
+                  if (ids.length > 30) { setError("Select at most 30 categories."); return; }
+                  const primary = ids.includes(draft.category_id || "") ? draft.category_id : ids[0] || null;
+                  setError(""); patch({ category_id: primary, category_ids: ids });
+                  setLookupNames(previous => ({ ...previous, categories: lookupOptions.categories.find(item=>item.id===primary)?.name || "" }));
+                }} />{entry.name}{entry.id === draft.category_id ? " (main)" : ""}</label>;
+            })}
+            {!lookupOptions.categories.length ? <span className="ops-copy-note">No categories yet. Type one in Category above.</span> : null}
+          </div>
+          <small>Tick every category this product should also appear under. The Category above is the main one.</small>
+        </div></>:null}
       <label>Size<input maxLength={100} value={draft.size||""} onChange={event=>patch({size:event.target.value})}/></label>
       <label>Colour<input maxLength={100} value={draft.colour||""} onChange={event=>patch({colour:event.target.value})}/></label>
       {([["weight","Weight (kg)"],["height","Height (cm)"],["width","Width (cm)"],["length","Length (cm)"]] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="0" step="0.001" value={draft[key]??""} onChange={event=>patch({[key]:event.target.value===""?null:Number(event.target.value)})}/></label>)}
@@ -244,13 +270,13 @@ export function ProductEditor({ product, variant, variantMode = false, lookups, 
         id: offer.vendor_id, legal_name: offer.vendor_name,
         phone: lookups.vendors.find(vendor => vendor.id === offer.vendor_id)?.phone,
         email: lookups.vendors.find(vendor => vendor.id === offer.vendor_id)?.email,
-      }))} value={draft.preferred_vendor_id || ""} label="Preferred vendor"
+      }))} value={draft.preferred_vendor_id || ""} label="Preferred supplier"
         placeholder={variantMode ? "Use parent preference" : "Not selected"} onChange={id => patch({ preferred_vendor_id: id || null })}
-        emptyHint="Only vendors mapped to this product can be preferred. Map one first in the Vendor Offers tab (Map Vendor)." />
+        emptyHint="Only suppliers mapped to this product can be preferred. Map one first in the Supplier Offers tab (Map Supplier)." />
       <label>Pricing Rule<select value={draft.pricing_mode} onChange={event=>patch({pricing_mode:event.target.value as InventoryItemInput['pricing_mode'],selling_price:price??null,discount_percent:Number(discount||0)})}>{variantMode?<option value="inherit">Use parent pricing</option>:null}<option value="price">Keep catalog price</option><option value="discount">Keep discount %</option></select></label>
       <label>Catalog Price (INR)<input type="number" min="0" step="0.01" disabled={draft.pricing_mode==="inherit"} value={price??""} onChange={event=>patch({pricing_mode:"price",selling_price:event.target.value===""?null:Number(event.target.value)})}/></label>
       <label>Discount %<input type="number" min="0" max="100" step="0.01" disabled={draft.pricing_mode==="inherit"} value={discount??""} onChange={event=>patch({pricing_mode:"discount",discount_percent:Number(event.target.value)})}/></label>
-      <div className="inventory-price-reference"><span>Preferred vendor MRP</span><strong>{inventoryMoney(mrp)}</strong><span>Buying price</span><strong>{inventoryMoney(buyingPrice)}</strong></div>
+      <div className="inventory-price-reference"><span>Preferred supplier MRP</span><strong>{inventoryMoney(mrp)}</strong><span>Buying price</span><strong>{inventoryMoney(buyingPrice)}</strong></div>
       <label className="inventory-check"><input type="checkbox" checked={draft.is_active} onChange={event=>patch({is_active:event.target.checked})}/>Active</label>
       {variantMode ? <div className="inventory-wide">
         <label>Variant Image URL / Asset Path<input aria-label="Variant image URL or asset path" value={draft.image_url?.startsWith('data:')?"":draft.image_url||""} placeholder={draft.image_url?.startsWith('data:')?"Uploaded image":"https://example.com/image.jpg"} onChange={event=>patch({image_url:event.target.value||null})}/></label>
@@ -283,10 +309,9 @@ export function ProductEditor({ product, variant, variantMode = false, lookups, 
           })}</ul>
           {imageNotice?<p className="social-caption" role="status">{imageNotice}</p>:null}
         </div>:null}
-        <label className="inventory-check"><input type="checkbox" checked={draft.catalog_visible} onChange={event=>patch({catalog_visible:event.target.checked})}/>Visible in customer catalog</label>
+        <label className="inventory-check"><input type="checkbox" checked={draft.catalog_visible} disabled={draft.inventory_purpose==="own_use"} onChange={event=>patch({catalog_visible:event.target.checked})}/>Visible in customer catalog</label>
         <label>Minimum online order quantity<input required type="number" min={1} max={100} step={1} value={draft.minimum_order_quantity} onChange={event=>patch({minimum_order_quantity:Number(event.target.value)})}/><small>Starts the cart at this quantity. Applies separately to each size / colour. Use 1 for no bulk minimum; online checkout supports up to 100 units per item.</small></label>
-        <label className="inventory-check"><input type="checkbox" checked={draft.best_seller} onChange={event=>patch({best_seller:event.target.checked})}/>Best seller</label>
-        <label className="inventory-check"><input type="checkbox" checked={draft.sru_special} onChange={event=>patch({sru_special:event.target.checked})}/>SRU special</label>
+        <p className="inventory-wide ops-copy-note">To show this product in a home page section (for example “Best seller” or “Specials”), tick or add that label above. Then, in Storefront design, add a section for the label and set the order.</p>
         <label>Catalog Order<input type="number" min="0" max="99999" value={draft.home_order} onChange={event=>patch({home_order:Number(event.target.value)})}/></label></>:null}
       <label className="inventory-check"><input type="checkbox" checked={draft.reorder_enabled} onChange={event=>patch({reorder_enabled:event.target.checked,...(event.target.checked&&draft.reorder_target<draft.reorder_level?{reorder_target:draft.reorder_level}:{})})}/>Reorder alerts enabled</label>
       <label>Reorder At / Below<input type="number" required min="0" step="0.001" value={draft.reorder_level} onChange={event=>{const level=Number(event.target.value);patch(level>0&&!draft.reorder_enabled?{reorder_level:level,reorder_enabled:true,reorder_target:Math.max(draft.reorder_target,level)}:{reorder_level:level});}}/>
@@ -320,20 +345,20 @@ export function VendorOfferEditor({ product, offer, variantId, vendors, onSaved,
     vendor_reference:offer?.vendor_reference||null,vendor_product_url:offer?.vendor_product_url||null,is_active:offer?.is_active??true});
   const [saving,setSaving]=useState(false);const[error,setError]=useState("");
   const patch=(values:Partial<InventoryOfferInput>)=>setDraft(previous=>({...previous,...values}));
-  const submit=async(event:FormEvent)=>{event.preventDefault();setSaving(true);setError("");try{const result = await api.inventorySaveOffer(product.id,draft,offer?.id);clearDrafts(draftKey);onSaved(result);}catch(failure){setError(failure instanceof Error?failure.message:"Unable to save vendor offer.");}finally{setSaving(false);}};
-  return <section className="inventory-editor" aria-label="Vendor offer editor"><div className="inventory-section-head"><h3>{offer?"Edit Vendor Offer":"Map Vendor to Product"}</h3><button className="ops-link-btn" type="button" aria-label="Close vendor offer" title="Close vendor offer" onClick={() => { clearDrafts(draftKey); onClose(); }}><X size={18}/></button></div>
+  const submit=async(event:FormEvent)=>{event.preventDefault();setSaving(true);setError("");try{const result = await api.inventorySaveOffer(product.id,draft,offer?.id);clearDrafts(draftKey);onSaved(result);}catch(failure){setError(failure instanceof Error?failure.message:"Unable to save supplier offer.");}finally{setSaving(false);}};
+  return <section className="inventory-editor" aria-label="Supplier offer editor"><div className="inventory-section-head"><h3>{offer?"Edit Supplier Offer":"Map Supplier to Product"}</h3><button className="ops-link-btn" type="button" aria-label="Close supplier offer" title="Close supplier offer" onClick={() => { clearDrafts(draftKey); onClose(); }}><X size={18}/></button></div>
     {error?<FloatingAlert>{error}</FloatingAlert>:null}<form className="ops-form" onSubmit={submit}><fieldset disabled={saving} className="inventory-fields">
-      <PartySelect parties={vendors} value={draft.vendor_id} label="Vendor" required disabled={!!offer}
+      <PartySelect parties={vendors} value={draft.vendor_id} label="Supplier" required disabled={!!offer}
         onChange={id => patch({ vendor_id: id })} />
       <label>Product / Variant<select disabled={!!offer} value={draft.variant_id||""} onChange={event=>patch({variant_id:event.target.value||null})}><option value="">{product.name} - Base product</option>{product.variants.map(variant=><option value={variant.id} key={variant.id}>{variant.variant_name}</option>)}</select></label>
-      <label>Vendor MRP (INR)<input type="number" min="0" step="0.01" value={draft.mrp??""} onChange={event=>patch({mrp:event.target.value===""?null:Number(event.target.value)})}/></label>
+      <label>Supplier MRP (INR)<input type="number" min="0" step="0.01" value={draft.mrp??""} onChange={event=>patch({mrp:event.target.value===""?null:Number(event.target.value)})}/></label>
       <label>Buying Price (INR)<input type="number" min="0" step="0.01" value={draft.buying_price??""} onChange={event=>patch({buying_price:event.target.value===""?null:Number(event.target.value)})}/></label>
-      <label>Vendor Available Quantity<input required type="number" min="0" step="0.001" value={draft.available_quantity} onChange={event=>patch({available_quantity:Number(event.target.value)})}/></label>
+      <label>Supplier Available Quantity<input required type="number" min="0" step="0.001" value={draft.available_quantity} onChange={event=>patch({available_quantity:Number(event.target.value)})}/></label>
       <label>Availability<select value={draft.availability} onChange={event=>patch({availability:event.target.value as InventoryOfferInput['availability']})}>{['UNKNOWN','AVAILABLE','OUT_OF_STOCK','ON_ORDER'].map(value=><option key={value} value={value}>{value.split('_').join(' ')}</option>)}</select></label>
       <label>Lead Time (days)<input required type="number" min="0" max="3650" value={draft.lead_time_days} onChange={event=>patch({lead_time_days:Number(event.target.value)})}/></label>
-      <label>Vendor SKU<input maxLength={100} value={draft.sku||""} onChange={event=>patch({sku:event.target.value||null})}/></label>
-      <label>Vendor Reference<input maxLength={300} value={draft.vendor_reference||""} onChange={event=>patch({vendor_reference:event.target.value||null})}/></label>
-      <label>Vendor Product URL<input maxLength={1000} value={draft.vendor_product_url||""} onChange={event=>patch({vendor_product_url:event.target.value||null})}/></label>
+      <label>Supplier SKU<input maxLength={100} value={draft.sku||""} onChange={event=>patch({sku:event.target.value||null})}/></label>
+      <label>Supplier Reference<input maxLength={300} value={draft.vendor_reference||""} onChange={event=>patch({vendor_reference:event.target.value||null})}/></label>
+      <label>Supplier Product URL<input maxLength={1000} value={draft.vendor_product_url||""} onChange={event=>patch({vendor_product_url:event.target.value||null})}/></label>
       <label className="inventory-check"><input type="checkbox" checked={draft.is_active} onChange={event=>patch({is_active:event.target.checked})}/>Offer active</label>
-    </fieldset><button className="btn" type="submit" disabled={saving}><Save size={16}/>{saving?"Saving...":"Save Vendor Offer"}</button></form></section>;
+    </fieldset><button className="btn" type="submit" disabled={saving}><Save size={16}/>{saving?"Saving...":"Save Supplier Offer"}</button></form></section>;
 }

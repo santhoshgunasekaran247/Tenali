@@ -51,6 +51,11 @@ class StorefrontSectionsService:
         company_key = str(company["id"])
         files = FileStore(self.db)
         for section in payload.sections:
+            source_label = section.configuration.get("source_label")
+            if source_label and not self.db.execute(text(
+                "select 1 from product_tags where company_id = :company_id and code = :code"
+            ), {"company_id": company_key, "code": source_label}).first():
+                raise HTTPException(status_code=422, detail=f"Product label '{source_label}' does not exist in this workspace")
             if section.section_type == "hero":
                 continue
             item_table, item_column, ids = {

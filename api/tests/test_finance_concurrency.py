@@ -45,6 +45,10 @@ class FinanceConcurrencyTests(unittest.TestCase):
                     f"create table {quote(cls.schema)}.{quote(table)} "
                     f"(like {quote(source_schema)}.{quote(table)} including all)"
                 )
+            connection.exec_driver_sql(
+                f"create trigger stores_invoice_code before insert or update of invoice_code on {quote(cls.schema)}.stores "
+                "for each row execute function public.assign_store_invoice_code()"
+            )
             # LIKE does not copy triggers; documents need the store-defaulting trigger to satisfy NOT NULL.
             for table in ("invoices", "purchases", "receivables", "receivable_payments", "purchase_payments",
                           "account_transactions", "borrowings"):
@@ -127,24 +131,73 @@ class FinanceConcurrencyTests(unittest.TestCase):
         class RacingSession(Session):
             def execute(self, statement, *args, **kwargs):
                 sql = " ".join(str(statement).lower().split())
-                if lock_fragment in sql and not getattr(self, "_race_waited", False):
+                params = args[0] if args else kwargs.get("params")
+                period_lock = ("pg_advisory_xact_lock" in sql and isinstance(params, dict)
+                               and params.get("key") == f"gl-period:{self_company}")
+                if (period_lock or lock_fragment in sql) and not getattr(self, "_race_waited", False):
                     self._race_waited = True
                     gate.wait()
                 return super().execute(statement, *args, **kwargs)
+
+        self_company = self.company
 
         def worker(task):
             with RacingSession(self.engine) as db:
                 db.info["tenali_managed_schema"] = True
                 try:
                     task(db)
-                    return 201
+                    result = 201
                 except HTTPException as error:
                     db.rollback()
-                    return error.status_code
+                    result = error.status_code
+                if not getattr(db, "_race_waited", False):
+                    raise AssertionError("Race did not reach the expected synchronization point")
+                return result
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(worker, task) for task in (action, other_action or action)]
             return sorted(future.result(timeout=90) for future in futures)
+
+    def test_journal_quarterly_half_yearly_and_financial_year_boundaries_and_exports(self):
+        import csv
+        from io import StringIO
+        from sqlalchemy import text
+        from app.services.accounts_service import AccountsService
+
+        days = ("2026-03-31", "2026-04-01", "2026-09-30", "2026-10-01",
+                "2026-12-31", "2027-01-01", "2027-03-31", "2027-04-01")
+        with self.session() as db:
+            for day in days:
+                db.execute(text("""insert into account_transactions
+                    (company_id,from_account_id,amount,transaction_date)
+                    values(:company,:account,10,cast(:day as date))"""),
+                    {"company": self.company, "account": self.account, "day": day})
+            db.commit()
+            service = AccountsService(db)
+            for period, expected in (
+                ("quarterly", {"2026-01-01": 1, "2026-04-01": 1, "2026-07-01": 1,
+                               "2026-10-01": 2, "2027-01-01": 2, "2027-04-01": 1}),
+                ("half_yearly", {"2025-10-01": 1, "2026-04-01": 2,
+                                 "2026-10-01": 4, "2027-04-01": 1}),
+                ("financial_yearly", {"2025-04-01": 1, "2026-04-01": 6, "2027-04-01": 1}),
+            ):
+                with self.subTest(period=period):
+                    args = (self.company, period, "2026-03-31", "2027-04-01")
+                    page = service.list_audit_journal(*args, page_size=2)
+                    self.assertEqual({row["period_key"]: row["entry_count"] for row in page["buckets"]}, expected)
+                    self.assertEqual(sum(row["total_outflow"] for row in page["buckets"]), Decimal("80"))
+                    self.assertTrue(page["next_cursor"])
+                    legacy = service.list_audit_journal(*args)
+                    self.assertEqual({row["period_key"]: row["entry_count"] for row in legacy["buckets"]}, expected)
+                    csv_rows = list(csv.DictReader(StringIO(service.export_journal_csv(*args))))
+                    self.assertEqual({row["period_key"] for row in csv_rows}, set(expected))
+                    with service.export_full_csv(self.company, journal=True, period=period,
+                                                 from_date=args[2], to_date=args[3]) as output:
+                        self.assertEqual({row["period_key"] for row in csv.DictReader(output)}, set(expected))
+            historical = service.list_audit_journal(self.company, "financial_yearly", to_date="2027-03-31",
+                                                     page_size=20)
+            self.assertEqual(historical["from_date"], date(2026, 4, 1))
+            self.assertEqual(len(historical["items"]), 6)
 
     def test_simultaneous_collections_and_reversal(self):
         from sqlalchemy import text
@@ -197,7 +250,7 @@ class FinanceConcurrencyTests(unittest.TestCase):
 
         with self.session() as db:
             purchase = PurchasesService(db).create_purchase(
-                self.company, PurchaseCreate(vendor_party_id=self.party, subtotal=150,
+                self.company, PurchaseCreate(bill_number="SUP-FC-245", vendor_party_id=self.party, subtotal=150,
                                              purchase_date=date(2026, 9, 10))
             )
 
@@ -263,10 +316,10 @@ class FinanceConcurrencyTests(unittest.TestCase):
             service = PurchasesService(db)
             ids = [
                 str(service.create_purchase(
-                    self.company, PurchaseCreate(vendor_party_id=self.party, subtotal=100,
+                    self.company, PurchaseCreate(bill_number=f"SUP-FC-311-{index}", vendor_party_id=self.party, subtotal=100,
                                                  purchase_date=date(2026, 9, 10))
                 )["id"])
-                for _ in range(2)
+                for index in range(2)
             ]
         key = str(uuid4())
 
@@ -346,7 +399,7 @@ class FinanceConcurrencyTests(unittest.TestCase):
 
         with self.session() as db:
             purchase = PurchasesService(db).create_purchase(
-                self.company, PurchaseCreate(vendor_party_id=self.party, subtotal=100, amount_paid=50,
+                self.company, PurchaseCreate(bill_number="SUP-FC-394", vendor_party_id=self.party, subtotal=100, amount_paid=50,
                                              account_id=self.account, payment_mode="bank",
                                              purchase_date=date(2026, 9, 10))
             )

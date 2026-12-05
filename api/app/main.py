@@ -1,4 +1,5 @@
 from pathlib import Path
+import logging
 import os
 
 from fastapi import FastAPI
@@ -18,7 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.responses import Response
 from fastapi import Query,HTTPException
 from sqlalchemy import text
-from app.core.database import SessionLocal
+from app.core.database import SessionLocal, scoped_session
 from uuid import UUID
 from app.services.object_storage import PUBLIC_BUCKET, image_storage
 
@@ -62,6 +63,9 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(IntegrityError)
     async def invalid_relationship(request,error):
+        diagnostic=getattr(error,'orig',None)
+        logging.getLogger('tenali.integrity').warning('Integrity rejection on %s %s: %s %s',request.method,request.url.path,
+            getattr(getattr(diagnostic,'diag',None),'constraint_name',None),str(diagnostic or error).splitlines()[0][:300])
         return JSONResponse({"detail":"The selected data is invalid, already exists, or does not belong to this workspace."},status_code=422)
 
     # Serve routes at both root and /api so older clients keep working.
@@ -71,7 +75,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/public-images/{company_id}/{file_id}", include_in_schema=False)
     def public_product_image(company_id: UUID, file_id: UUID):
-        with SessionLocal() as db:
+        with scoped_session(SessionLocal) as db:
             db.info["tenant_context"] = {"company_id": str(company_id), "role": "public", "user_id": None}
             file = db.execute(text("""select f.bucket, f.object_path, f.mime_type
                 from stored_files f join companies c on c.id=f.company_id

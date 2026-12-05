@@ -55,7 +55,7 @@ TARGETS = {
 }
 REPLACEMENTS = {"product_update", "variant_update", "offer_update", "brand_update", "category_update"}
 EXPLICIT = {
-    "purchase_create": ("store_id", "purchase_date", "received_now", "amount_paid", "lines"),
+    "purchase_create": ("store_id", "purchase_date", "bill_number", "received_now", "amount_paid", "lines"),
     "invoice_create": ("store_id", "invoice_date", "amount_received", "lines", "billing_address", "place_of_supply"),
     "quotation_create": ("store_id", "quotation_date", "lines", "billing_address", "place_of_supply"),
     "stock_adjust": ("store_id",),
@@ -77,7 +77,7 @@ GST_STATES = (
 )
 # Workflow dropdowns: stored value -> label. Free text must resolve to one of these values.
 CHOICES = {
-    "receipt_type": {"PRODUCT": "Products", "STOCK": "Stock items", "SERVICE": "Service (no stock)"},
+    "receipt_type": {"PRODUCT": "Goods / stock items", "SERVICE": "Services or things we use ourselves (no stock)"},
     "payment_mode": {"cash": "Cash", "bank": "Bank transfer", "upi": "UPI", "card": "Card", "cheque": "Cheque", "other": "Other"},
     "place_of_supply": {state: state for state in GST_STATES},
     # Same values/labels as the Parties page; PartiesService.ALLOWED_PARTY_TYPES remains the authority.
@@ -88,12 +88,16 @@ CHOICES = {
 ENUM_LABELS = {
     ("borrowing_create", "direction"): {"borrow": "Borrowed from them (money in)", "repay": "Repaid to them (money out)",
                                          "lend": "Lent to them (money out)", "collect": "Collected back from them (money in)"},
+    **{(action, "inventory_purpose"): {"for_sale": "For sale to customers",
+                                       "own_use": "For our own use (furniture, tools, supplies) - not sold"}
+       for action in ("product_create", "product_update")},
 }
 CHOICE_ALIASES = {
     "party_type": {"supplier": "vendor", "seller": "vendor", "client": "customer", "buyer": "customer",
                    "both": "customer_vendor", "customer and vendor": "customer_vendor", "customer vendor": "customer_vendor",
                    "customer/vendor": "customer_vendor", "staff": "employee"},
-    "receipt_type": {"goods": "PRODUCT", "product": "PRODUCT", "stock": "STOCK", "service": "SERVICE", "services": "SERVICE"},
+    "receipt_type": {"goods": "PRODUCT", "product": "PRODUCT", "stock": "PRODUCT", "stock items": "PRODUCT",
+                     "service": "SERVICE", "services": "SERVICE", "own use": "SERVICE"},
     "payment_mode": {"bank": "bank", "neft": "bank", "imps": "bank", "rtgs": "bank", "transfer": "bank", "bank transfer": "bank",
                      "gpay": "upi", "google pay": "upi", "phonepe": "upi", "paytm": "upi", "credit card": "card",
                      "debit card": "card", "check": "cheque"},
@@ -483,7 +487,7 @@ def required_fields(action, payload, gst_registered=True):
     if action == "report_export":
         required += ["as_of"] if payload.get("kind") in {"ar_aging", "ap_aging"} else ["from_date", "to_date"]
     if action == "purchase_bundle_create":
-        required += ["vendor_name", "product_name", "quantity", "rate", "hsn", "gst_rate",
+        required += ["vendor_name", "product_name", "quantity", "rate", "hsn", "gst_rate", "bill_number",
                      "price_includes_gst", "purchase_date", "fully_paid", "received_now"]
         required += ["store_name"] if not payload.get("store_id") else []
         if payload.get("fully_paid"):

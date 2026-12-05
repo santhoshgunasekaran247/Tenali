@@ -12,6 +12,7 @@ from app.schemas.money import PositiveMoney, SignedMoney
 
 AccountName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 AccountType = Literal["bank", "cash", "upi", "card", "other"]
+PaymentChannel = Literal["cash", "upi", "card", "bank", "other"]
 
 
 def normalize_account_type(value: object) -> object:
@@ -23,6 +24,13 @@ class AccountOut(BaseModel):
     company_id: UUID
     nickname: str
     account_type: str
+    payment_channel: str | None = None
+    store_id: UUID | None = None
+    store_name: str | None = None
+    ledger_account_id: UUID | None = None
+    ledger_name: str | None = None
+    ledger_group: str | None = None
+    deposits_into_account_id: UUID | None = None
     party_id: UUID | None = None
     holder_name: str | None = None
     phone: str | None = None
@@ -35,6 +43,8 @@ class AccountOut(BaseModel):
 class AccountCreate(BaseModel):
     nickname: AccountName
     account_type: AccountType
+    payment_channel: PaymentChannel | None = None
+    store_id: UUID | None = None
     party_id: UUID | None = None
     holder_name: str | None = None
     phone: str | None = None
@@ -48,6 +58,8 @@ class AccountCreate(BaseModel):
 class AccountUpdate(BaseModel):
     nickname: AccountName | None = None
     account_type: AccountType | None = None
+    payment_channel: PaymentChannel | None = None
+    store_id: UUID | None = None
     party_id: UUID | None = None
     holder_name: str | None = None
     phone: str | None = None
@@ -55,6 +67,8 @@ class AccountUpdate(BaseModel):
     opening_balance: SignedMoney | None = None
     is_company_account: bool | None = None
     is_active: bool | None = None
+    # UPI accounts only: the bank account the UPI QR really pays into (null = keep money in the UPI account).
+    deposits_into_account_id: UUID | None = None
 
     _normalize_type = field_validator("account_type", mode="before")(normalize_account_type)
 
@@ -88,12 +102,14 @@ class AccountTransactionOut(BaseModel):
     source_id: UUID | None = None
     reversal_of_transaction_id: UUID | None = None
     is_reversed: bool = False
+    is_pending_refund: bool = False
     created_at: datetime
 
 
 class AccountTransactionCreate(BaseModel):
     from_account_id: UUID | None = None
     to_account_id: UUID | None = None
+    counterpart_ledger_account_id: UUID | None = None
     amount: PositiveMoney
     payment_mode: str | None = None
     reference: str | None = None
@@ -147,6 +163,7 @@ class AuditJournalEntryOut(BaseModel):
     source_id: UUID | None = None
     reversal_of_transaction_id: UUID | None = None
     is_reversed: bool = False
+    is_pending_refund: bool = False
     created_at: datetime
 
 
@@ -179,7 +196,17 @@ class BusinessPaymentCreate(BaseModel):
     notes: str | None = None
     transaction_date: date | None = None
     create_borrowing: bool = True
+    expense_ledger_account_id: UUID | None = None
     attachments: list[AttachmentCreate] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
+
+
+class CardSettlementCreate(BaseModel):
+    card_account_id: UUID
+    bank_account_id: UUID | None = None
+    amount_received: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
+    fee: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
+    settlement_date: date | None = None
+    reference: str | None = Field(default=None, max_length=120)
 
 
 class BusinessPaymentOut(BaseModel):

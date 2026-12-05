@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import json
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from io import StringIO
 
 from fastapi import HTTPException
@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 from app.schemas.billing import InvoiceCreate
 from app.services.collection_ledger import lock_invoice_receivables, sync_receivable
 from app.services.document_numbers import next_document_number
-from app.services.financial_amounts import document_total
-from app.services.period_lock_service import assert_period_open
+from app.services.financial_amounts import MAX_MONEY, document_total
+from app.services.period_lock_service import assert_period_open, lock_period_for_write
 from app.services.invoice_document import build_invoice_document
 from app.services.masters_service import MastersService
 from app.services.commerce_stock import resolve_product_lines, book_stock
@@ -22,6 +22,42 @@ from app.services.posting_service import replay_posting, finish_posting, request
 from app.services.runtime_schema import managed_schema
 from app.services.access import allowed_stores
 from app.services.stores_service import get_store, stock_store
+from app.services.payment_accounts import channel_for, deposit_account, resolve_payment_account
+from uuid import UUID
+from app.services import sales_gl
+from app.services import test_goods_sale
+
+
+def _sales_register_components(invoice_number: str, lines, gst_total: Decimal):
+    if lines is None or lines == []:
+        return None
+    names = ("cgst", "sgst", "igst")
+
+    def invalid():
+        raise HTTPException(422, f"Invoice {invoice_number} has incomplete or inconsistent GST components")
+
+    if not isinstance(lines, list) or not all(isinstance(line, dict) for line in lines):
+        invalid()
+    if not any(name in line for line in lines for name in names):
+        return None
+    if any(name not in line for line in lines for name in names):
+        invalid()
+    with localcontext() as context:
+        context.prec = 50
+        totals = [Decimal("0.00")] * 3
+        for line in lines:
+            for index, name in enumerate(names):
+                try:
+                    value = Decimal(str(line[name]))
+                    if (not value.is_finite() or value < 0 or value > MAX_MONEY
+                            or value.quantize(Decimal("0.01")) != value):
+                        invalid()
+                except (InvalidOperation, ValueError):
+                    invalid()
+                totals[index] += value
+        if sum(totals, Decimal("0.00")) != gst_total:
+            invalid()
+    return tuple(totals)
 
 
 class BillingService:
@@ -241,14 +277,49 @@ class BillingService:
             writer.writerow([row["created_at"], row["healed_count"], row["triggered_by"] or ""])
         return output.getvalue()
 
-    def create_invoice(self, company_id: str | None, payload: InvoiceCreate, *, commit: bool = True) -> dict:
+    def create_invoice(self, company_id: str | None, payload: InvoiceCreate, *, commit: bool = True,
+                       test_goods_sales_mapping_id=None, ledger_goods_sale: bool = False) -> dict:
+        payload = payload.model_copy(deep=True)
         self._ensure_tables()
         resolved_company_id = self._resolve_company_id(company_id)
+        if test_goods_sales_mapping_id is not None:
+            test_goods_sale.authorize(self.db, resolved_company_id)
+            if (not payload.idempotency_key or not payload.auto_create_receivable
+                    or payload.amount_received != 0 or payload.account_id is not None
+                    or payload.payment_mode or payload.sales_gl_service_attestation is not None
+                    or len(payload.lines) != 1 or not payload.lines[0].product_id):
+                raise HTTPException(422, "Test goods sales require one unpaid product line, a receivable and a submission key")
+        lock_period_for_write(self.db, resolved_company_id, "Invoice posting")
         original_hash=request_hash(payload)
         cached=replay_posting(self.db,resolved_company_id,"invoice",payload)
+        sales_policy = sales_gl.policy_for_invoice(self.db, resolved_company_id)
+        attestation_supplied = "sales_gl_service_attestation" in payload.model_fields_set
+        if attestation_supplied and not sales_policy:
+            raise HTTPException(422, "A sales ledger attestation requires an active tenant policy")
         if cached is not None:
+            if test_goods_sales_mapping_id is not None:
+                if not test_goods_sale.is_linked(self.db, resolved_company_id, cached.get("id")):
+                    raise HTTPException(409, "Saved invoice has no linked test goods sale")
+                mapping = self.db.execute(text("""select mapping_id from public.test_goods_sales_links
+                    where company_id=:company and invoice_id=:invoice"""),
+                    {"company": resolved_company_id, "invoice": cached["id"]}).scalar_one()
+                if str(mapping) != str(test_goods_sales_mapping_id):
+                    raise HTTPException(409, "Invoice was posted with a different goods mapping")
+            if attestation_supplied:
+                if payload.sales_gl_service_attestation is not True:
+                    raise HTTPException(422, "Sales ledger service attestation must be true")
+                invoice_id = cached.get("id")
+                voucher_id = None
+                if invoice_id:
+                    voucher_id = self.db.execute(text("""
+                        select sales_gl_voucher_id from invoices
+                        where id=:invoice and company_id=:company
+                    """), {"invoice": str(invoice_id), "company": resolved_company_id}).scalar_one_or_none()
+                if voucher_id is None:
+                    raise HTTPException(409, "Saved invoice has no linked sales ledger voucher")
             return cached
 
+        sales_gl.assert_disabled_policy_allows_new_invoice(self.db, resolved_company_id)
         customer = self.db.execute(
             text(
                 """
@@ -263,6 +334,8 @@ class BillingService:
             raise HTTPException(status_code=404, detail="Customer party not found")
         store = get_store(self.db, resolved_company_id, str(payload.store_id) if payload.store_id else None)
         stock_store_id = str(payload.stock_store_id) if payload.stock_store_id else str(store["fulfilment_store_id"] or store["id"])
+        if test_goods_sales_mapping_id is not None and stock_store_id != str(store["id"]):
+            raise HTTPException(422, "Test goods sales require the invoice store to hold the issued stock")
         if not stock_store(self.db, resolved_company_id, stock_store_id):
             raise HTTPException(422, "Stock store not found")
 
@@ -295,6 +368,8 @@ class BillingService:
 
         if payload.amount_received > 0 and not (payload.payment_mode or "").strip():
             raise HTTPException(status_code=422, detail="payment_mode required when amount_received > 0")
+        if payload.amount_received > 0 and not payload.account_id and channel_for(payload.payment_mode):
+            payload.account_id = UUID(resolve_payment_account(self.db, resolved_company_id, str(store["id"]), payload.payment_mode))
         if payload.amount_received > 0 and not payload.account_id:
             raise HTTPException(status_code=422, detail="account_id required when amount_received > 0")
 
@@ -302,15 +377,20 @@ class BillingService:
             account = self.db.execute(
                 text(
                     """
-                    select id
+                    select id, store_id
                     from accounts
                     where id = :account_id and company_id = :company_id and is_active = true
                     """
                 ),
                 {"account_id": str(payload.account_id), "company_id": resolved_company_id},
-            ).scalar_one_or_none()
+            ).mappings().first()
             if not account:
                 raise HTTPException(status_code=404, detail="Account not found")
+            if account["store_id"] and str(account["store_id"]) != str(store["id"]):
+                raise HTTPException(status_code=422,
+                                    detail="This account belongs to another store. Choose one of this store's accounts or a company account.")
+            if payload.amount_received > 0:
+                payload.account_id = UUID(deposit_account(self.db, resolved_company_id, payload.account_id))
 
         balance = total_amount - amount_received
         if balance <= Decimal("0.0001"):
@@ -321,6 +401,12 @@ class BillingService:
             collection_status = "UNPAID"
 
         invoice_date_value = payload.invoice_date or date.today()
+        if sales_policy:
+            if test_goods_sales_mapping_id is not None:
+                raise HTTPException(422, "Test goods sales cannot use a service sales ledger policy")
+            sales_gl.validate_request(payload, document_data)
+        if test_goods_sales_mapping_id is not None and (not document_data or Decimal(document_data["gst_total"]) != 0):
+            raise HTTPException(422, "Test goods sales require an itemized zero-tax invoice")
         assert_period_open(
             db=self.db,
             company_id=resolved_company_id,
@@ -507,14 +593,20 @@ class BillingService:
                 },
             )
 
-        if document_data:
+        if document_data and test_goods_sales_mapping_id is None and not ledger_goods_sale:
             book_stock(self.db,resolved_company_id,document_data["lines"],"OUT","invoice",invoice_id,stock_store_id)
+        if sales_policy:
+            sales_gl.post_invoice(self.db, resolved_company_id, invoice_row, document_data, sales_policy)
         result = {
             **dict(invoice_row),
             "customer_name": customer["legal_name"],
             "document_data": document_data,
         }
         finish_posting(self.db,resolved_company_id,"invoice",payload,result,original_hash)
+        if test_goods_sales_mapping_id is not None:
+            self.db.execute(text("select * from public.test_post_goods_sale(:company,:invoice,:mapping)"),
+                            {"company": resolved_company_id, "invoice": invoice_id,
+                             "mapping": test_goods_sales_mapping_id}).mappings().one()
         if commit:
             self.db.commit()
         return result
@@ -525,6 +617,9 @@ class BillingService:
                       invoice_id: str | None = None, page_size: int | None = None, cursor: str | None = None) -> dict:
         self._ensure_tables()
         resolved_company_id = self._resolve_company_id(company_id)
+        has_test_gst_links = self.db.execute(
+            text("select to_regclass('public.test_sales_gst_links') is not null")
+        ).scalar_one()
 
         query = f"""
             select
@@ -549,6 +644,8 @@ class BillingService:
                 i.due_date,
                 i.reminder_date,
                 i.bad_debt_reason,
+                to_jsonb(i)->>'sales_gl_voucher_id' as sales_gl_voucher_id,
+                {"(select l.voucher_id from public.test_sales_gst_links l where l.company_id=i.company_id and l.invoice_id=i.id) as test_sales_gst_voucher_id," if has_test_gst_links else "null as test_sales_gst_voucher_id,"}
                 {"i.document_data," if not summary_only else ""}
                 i.cancelled_at,
                 i.cancellation_reason,
@@ -700,10 +797,12 @@ class BillingService:
             snapshot=row["document_data"] or {}
             seller_state=str(snapshot.get("seller",{}).get("gst_number") or company_gst or "")[:2]
             supply_state=str(snapshot.get("place_of_supply") or customer_state)[:2]
-            is_intra = bool(seller_state and supply_state and seller_state == supply_state)
+            interstate = snapshot.get("interstate")
+            is_intra = (not interstate if isinstance(interstate, bool)
+                        else bool(seller_state and supply_state and seller_state == supply_state))
 
             if is_intra:
-                cgst = (gst_total / Decimal("2")).quantize(Decimal("0.01"))
+                cgst = (gst_total / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 sgst = (gst_total - cgst).quantize(Decimal("0.01"))
                 igst = Decimal("0.00")
                 supply_type = "INTRA_STATE"
@@ -713,10 +812,9 @@ class BillingService:
                 igst = gst_total.quantize(Decimal("0.01"))
                 supply_type = "INTER_STATE_OR_UNKNOWN"
 
-            if snapshot.get("lines"):
-                cgst=sum((Decimal(str(line.get("cgst",0))) for line in snapshot["lines"]),Decimal('0'))
-                sgst=sum((Decimal(str(line.get("sgst",0))) for line in snapshot["lines"]),Decimal('0'))
-                igst=sum((Decimal(str(line.get("igst",0))) for line in snapshot["lines"]),Decimal('0'))
+            components = _sales_register_components(row["invoice_number"], snapshot.get("lines"), gst_total)
+            if components is not None:
+                cgst, sgst, igst = components
 
             writer.writerow(
                 [

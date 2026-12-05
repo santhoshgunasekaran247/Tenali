@@ -133,6 +133,7 @@ class CatalogListResponse(BaseModel):
     products: list[ProductOut]
     selected_brand: BrandOut | None = None
     selected_category: CategoryOut | None = None
+    selected_label: dict[str, str] | None = None
 
 
 class CatalogProductResponse(BaseModel):

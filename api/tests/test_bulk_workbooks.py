@@ -1,6 +1,7 @@
 import io
 import base64
 import unittest
+from datetime import date
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 from zipfile import ZipFile
@@ -11,7 +12,7 @@ from PIL import Image
 
 from app.schemas.inventory import ProductInput
 from app.services.bulk_import import BulkImport, _image_url
-from app.services.bulk_workbooks import read_workbook, workbook
+from app.services.bulk_workbooks import PURCHASE_BILL_FIELDS, read_workbook, workbook
 from test_tenancy import TenantDatabaseCase
 
 
@@ -55,7 +56,8 @@ class BulkWorkbookTests(unittest.TestCase):
                   "gst_rate", "vendor", "labels", "selling_price", "image_background", "image_index", "image_box")
         blank = dict.fromkeys(fields)
         parsed = CatalogOutput.model_validate({"reply": "Review the supplier facts.", "clarification": None, "products": [
-            {**blank, "name": "Bottle", "sku": "BOT"},
+            {**blank, "name": "Bottle", "sku": "BOT", "brand": "Acme", "brand_description": "Kitchen ware",
+             "inventory_purpose": "own_use"},
             {**blank, "name": "Blue bottle", "record_type": "child", "parent_sku": "BOT", "vendor": "Supplier",
              "vendor_buying_price": "90", "vendor_mrp": "200", "colour": "Blue"},
         ]})
@@ -75,6 +77,8 @@ class BulkWorkbookTests(unittest.TestCase):
         self.assertEqual(rows[1]["pricing_mode"], "inherit")
         self.assertEqual(rows[1]["vendor_buying_price"], "90")
         self.assertIsNone(rows[0].get("vendor_mrp"))
+        self.assertEqual(rows[0]["inventory_purpose"], "own_use")
+        self.assertEqual(rows[0]["brand_description"], "Kitchen ware")
 
     def test_ai_cells_are_distinct_and_child_vendor_fields_survive_download(self):
         rows = [{"name": "Bottle", "sku": "BOT", "record_type": "product"},
@@ -491,9 +495,70 @@ class BulkWorkbookTests(unittest.TestCase):
         self.assertEqual((result["success"], result["failures"]), (1, 1))
         self.assertEqual(service.db.commit.call_count, 2)
         service.db.rollback.assert_not_called()
-        outcomes = [call.args[1]["outcome"] for call in service.db.execute.call_args_list]
+        outcomes = [call.args[1]["outcomes"] for call in service.db.execute.call_args_list]
         self.assertIn("Invalid HSN", outcomes[0])
         self.assertIn('"id":', outcomes[1])
+
+    def test_purchase_rows_become_whole_bills(self):
+        from app.api.routes.bulk import advance_job
+        from app.services.bulk_import import group_purchase_rows
+        rows = group_purchase_rows([
+            {"supplier": "Acme", "bill_number": "A-1", "purchase_date": "2025-04-01", "product": "Cup"},
+            {"supplier": "Bolt", "bill_number": "B-1", "purchase_date": "01/04/2025", "product": "Nut"},
+            {"product": "Bolt"},
+            {"supplier": "acme", "bill_number": "A-1", "purchase_date": "2025-04-01T00:00:00", "product": "Plate"},
+        ])
+        self.assertEqual([row["product"] for row in rows], ["Cup", "Plate", "Nut", "Bolt"])
+        self.assertEqual(rows[3]["supplier"], "Bolt")
+        service = object.__new__(BulkImport)
+        service.company_id = str(uuid4())
+        service.db = MagicMock()
+        service.db.info = {"tenant_context": {"user_id": uuid4()}}
+        with self.assertRaisesRegex(HTTPException, "different amount_paid"):
+            service._bill_values([{**rows[0], "amount_paid": 10}, {**rows[1], "amount_paid": "20"}])
+        job_id = uuid4()
+        base = {"id": job_id, "kind": "purchases", "rows": rows, "content": b"", "created_at": "now", "expires_at": "later"}
+        updates = iter([{**base, "total": 4, "next_row": 2, "failures": 0}, {**base, "total": 4, "next_row": 4, "failures": 2}])
+        service.db.execute.return_value.mappings.return_value.one.side_effect = lambda: next(updates)
+        service.purchase_bill = MagicMock(side_effect=["purchase-a", HTTPException(422, "Bad bill")])
+        with patch("app.api.routes.bulk.job_row", side_effect=[{**base, "next_row": 0}, {**base, "next_row": 2}]):
+            result = advance_job(job_id, service)
+        self.assertTrue(result["completed"])
+        self.assertEqual([len(call.args[0]) for call in service.purchase_bill.call_args_list], [2, 2])
+        writes = [call.args[1] for call in service.db.execute.call_args_list]
+        self.assertEqual([write["count"] for write in writes], [2, 2])
+        self.assertEqual(writes[1]["outcomes"].count("Bad bill"), 2)
+
+    def test_purchase_bill_before_books_start_is_refused_before_saving_anything(self):
+        service = object.__new__(BulkImport)
+        service.company_id = str(uuid4())
+        service.db = MagicMock()
+        service.db.execute.return_value.scalar.return_value = date(2026, 12, 5)
+        service._supplier = MagicMock()
+        row = {field: None for field in PURCHASE_BILL_FIELDS}
+        row.update(supplier="Acme", bill_number="A-1", purchase_date="2026-12-02", product="Cup", quantity=1, rate=10)
+        with self.assertRaisesRegex(HTTPException, "02 Dec 2026 is before your books started on 05 Dec 2026"):
+            service.purchase_bill([row])
+        service._supplier.assert_not_called()
+
+    def test_purchase_template_autofills_hsn_and_lists_purchase_choices(self):
+        content = workbook("purchases", lookups={"hsn": ["0418"], "hsn_descriptions": ["Goods"], "hsn_gst_rates": [5],
+                                                 "pay_out_accounts": ["Cash drawer"], "gst_treatments": ["claim", "cost"]})
+        book = load_workbook(io.BytesIO(content))
+        data = book["Data"]
+        header = [cell.value for cell in data[1]]
+        hsn = header.index("hsn_code") + 1
+        description = data.cell(2, header.index("hsn_description") + 1)
+        self.assertEqual(description.data_type, "f")
+        self.assertIn(f"${data.cell(1, hsn).column_letter}2", description.value)
+        self.assertIn("Leave blank", data.cell(1, 1).comment.text)
+        self.assertEqual(read_workbook("purchases", content), [])
+        data.cell(2, header.index("supplier") + 1, "Acme")
+        data.cell(2, hsn, "0418")
+        output = io.BytesIO()
+        book.save(output)
+        row = read_workbook("purchases", output.getvalue())[0]
+        self.assertEqual((row["supplier"], row["hsn_code"], row["gst_rate"]), ("Acme", "0418", None))
 
 
 class BulkDatabaseTests(TenantDatabaseCase):

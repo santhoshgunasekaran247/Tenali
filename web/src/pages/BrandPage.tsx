@@ -90,13 +90,14 @@ export function BrandPage() {
   const brand = searchParams.get("brand") || undefined;
   const category = searchParams.get("category") || undefined;
   const search = searchParams.get("q") || undefined;
+  const label = searchParams.get("label") || undefined;
 
   useEffect(() => {
     api
-      .list({ brand, category, search })
+      .list({ brand, category, search, label })
       .then(setData)
       .catch((e: Error) => setError(e.message));
-  }, [brand, category, search]);
+  }, [brand, category, search, label]);
 
   const publicCompany=storefront||{company_name:"Tenali",nickname:undefined};
   const publicCopy=storefront?.storefront_content;
@@ -214,6 +215,26 @@ export function BrandPage() {
           </Link>
         </main>
         <SiteFooter />
+      </>
+    );
+  }
+
+  if (!brand && !category && label) {
+    const labelName = data.selected_label?.name || label;
+    return (
+      <>
+        <main id="brand-page" className={`storefront-catalog storefront-commerce-page storefront-catalog--${template}`}>
+          <CatalogThemeBanner template={template} eyebrow="COLLECTION" heading={labelName}
+            count={productCount(data.products.length)} />
+          {categoryFilters}
+          {checkoutError ? <p className="checkout-notice" role="alert">Online checkout unavailable: {checkoutError}</p> : null}
+          <section className="product-section catalog-products">
+            {data.products.length ? <div className="product-grid compact-product-grid" role="region" aria-label={`${labelName} products`}>
+              {data.products.map((product) => <ProductCard key={product.id} product={product} phone={phone} checkoutEnabled={!!availability?.enabled} template={template} />)}
+            </div> : <div className="empty">No products in “{labelName}” yet.</div>}
+          </section>
+        </main>
+        <SiteFooter company={data.company} />
       </>
     );
   }

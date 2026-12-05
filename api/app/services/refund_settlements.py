@@ -17,12 +17,15 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.schemas.accounts import TransactionReverseCreate
-from app.services.access import is_super
+from app.services.access import allowed_stores, is_super
 from app.services.collection_ledger import lock_invoice_receivables, receipt_totals, sync_invoice_without_receivable, sync_receivable
-from app.services.period_lock_service import assert_period_open
+from app.services.period_lock_service import assert_period_open, lock_period_for_write
 from app.services.purchase_ledger import purchase_payment_totals, sync_purchase_payments
 
 DIRECTIONS = {"invoice": "PAY_CUSTOMER", "purchase": "RECEIVE_VENDOR"}
+PENDING_REFUND_SQL = """exists(select 1 from refund_settlements pending_refund
+    where pending_refund.company_id=t.company_id and pending_refund.reversal_transaction_id=t.id
+      and pending_refund.status='PENDING')"""
 
 
 class RefundSettle(BaseModel):
@@ -71,6 +74,39 @@ def _paid(db: Session, company_id: str, kind: str, document_id: str) -> Decimal:
     purchase = db.execute(text("select id, amount_paid from purchases where id=:id and company_id=:company"),
                           {"id": document_id, "company": company_id}).mappings().one()
     return purchase_payment_totals(db, company_id, dict(purchase))[0]
+
+
+def _refund_source_matches(db: Session, company_id: str, settlement, original, reversal) -> bool:
+    kind = settlement["document_type"]
+    table, party_column = ("invoices", "customer_party_id") if kind == "invoice" else ("purchases", "vendor_party_id")
+    document = db.execute(text(f"""select {party_column} as party_id, status, cancelled_at from {table}
+        where id=:id and company_id=:company for share"""),
+        {"id": settlement["document_id"], "company": company_id}).mappings().first()
+    if not document or document["status"] != "CANCELLED" or document["party_id"] != settlement["party_id"]:
+        return False
+    cancelled_on = document["cancelled_at"]
+    if cancelled_on and (reversal["transaction_date"] != cancelled_on or original["transaction_date"] > cancelled_on):
+        return False
+    source_type, source_id = original["source_type"], original["source_id"]
+    if source_type == kind:
+        return source_id == settlement["document_id"]
+    params = {"company": company_id, "payment": source_id, "document": settlement["document_id"],
+              "reversal": reversal["id"], "amount": original["amount"],
+              "account": original["to_account_id"] if kind == "invoice" else original["from_account_id"]}
+    if kind == "invoice" and source_type == "receivable_payment":
+        sql = """select p.id from receivable_payments p
+            join receivables r on r.id=p.receivable_id and r.company_id=p.company_id
+            where p.id=:payment and p.company_id=:company and r.invoice_id=:document
+              and p.reversed_at is not null and p.reversed_by_transaction_id=:reversal
+              and p.amount=:amount and p.account_id=:account for share of p,r"""
+    elif kind == "purchase" and source_type == "purchase_payment":
+        sql = """select p.id from purchase_payments p
+            where p.id=:payment and p.company_id=:company and p.purchase_id=:document
+              and p.reversed_at is not null and p.reversed_by_transaction_id=:reversal
+              and p.amount=:amount and p.account_id=:account for share of p"""
+    else:
+        return False
+    return db.execute(text(sql), params).scalar_one_or_none() is not None
 
 
 def reverse_document_payments(db: Session, company_id: str, kind: str, document: dict, reason: str, when: date) -> list[dict]:
@@ -125,6 +161,10 @@ class RefundSettlementsService:
             raise HTTPException(422, "Status must be PENDING or SETTLED")
         if from_date and to_date and from_date > to_date:
             raise HTTPException(422, "from_date cannot be after to_date")
+        identity_stores = allowed_stores(self.db.info.get("tenant_context"))
+        if identity_stores is not None:
+            permitted_stores = (identity_stores if permitted_stores is None else
+                                [store for store in permitted_stores if store in identity_stores])
         query = """
             select s.id, s.direction, s.document_type, s.document_id, s.document_number, s.amount, s.status, s.reason,
                    s.settled_on, s.payment_mode, s.reference, s.notes, s.settled_at, s.created_at,
@@ -170,30 +210,157 @@ class RefundSettlementsService:
         else:
             result = {"items": jsonable_encoder([dict(row) for row in rows])}
         if include_summary:
-            result["summary"] = self.summary()
+            result["summary"] = self.summary(store_id=store_id, permitted_stores=permitted_stores)
         return result
 
-    def summary(self) -> dict:
+    def summary(self, *, store_id: str | None = None, permitted_stores: list[str] | None = None) -> dict:
+        identity_stores = allowed_stores(self.db.info.get("tenant_context"))
+        if identity_stores is not None:
+            permitted_stores = (identity_stores if permitted_stores is None else
+                                [store for store in permitted_stores if store in identity_stores])
         row = self.db.execute(text("""
-            select count(*) filter (where direction='PAY_CUSTOMER') as customer_count,
-                   coalesce(sum(amount) filter (where direction='PAY_CUSTOMER'), 0) as customer_amount,
-                   count(*) filter (where direction='RECEIVE_VENDOR') as vendor_count,
-                   coalesce(sum(amount) filter (where direction='RECEIVE_VENDOR'), 0) as vendor_amount
-            from refund_settlements where company_id=:company and status='PENDING'"""), {"company": self.company_id}).mappings().one()
+            select count(*) filter (where s.direction='PAY_CUSTOMER') as customer_count,
+                   coalesce(sum(s.amount) filter (where s.direction='PAY_CUSTOMER'), 0) as customer_amount,
+                   count(*) filter (where s.direction='RECEIVE_VENDOR') as vendor_count,
+                   coalesce(sum(s.amount) filter (where s.direction='RECEIVE_VENDOR'), 0) as vendor_amount
+            from refund_settlements s
+            left join invoices i on s.document_type='invoice' and i.id=s.document_id and i.company_id=s.company_id
+            left join purchases p on s.document_type='purchase' and p.id=s.document_id and p.company_id=s.company_id
+            where s.company_id=:company and s.status='PENDING'
+              and (cast(:store as uuid) is null or coalesce(i.store_id,p.store_id)=cast(:store as uuid))
+              and (cast(:permitted as uuid[]) is null or coalesce(i.store_id,p.store_id)=any(cast(:permitted as uuid[])))"""),
+            {"company": self.company_id, "store": store_id, "permitted": permitted_stores}).mappings().one()
         return jsonable_encoder(dict(row))
+
+    def summary_as_of(self, as_of: date) -> dict:
+        if as_of > date.today():
+            raise HTTPException(422, "Refund report date cannot be in the future")
+        stores = allowed_stores(self.db.info.get("tenant_context"))
+        row = self.db.execute(text("""
+            with scoped as (
+                select s.direction, s.document_type, s.amount, s.status, s.settled_on,
+                       coalesce(i.cancelled_at,p.cancelled_at) as cancelled_on,
+                       coalesce(i.status,p.status) as document_status,
+                       not coalesce(
+                         o.id is not null and r.id is not null
+                         and o.reversal_of_transaction_id is null
+                         and r.reversal_of_transaction_id=o.id
+                         and o.amount=s.amount and r.amount=s.amount
+                         and o.transaction_date<=coalesce(i.cancelled_at,p.cancelled_at)
+                         and r.transaction_date=case when s.status='SETTLED'
+                             then s.settled_on else coalesce(i.cancelled_at,p.cancelled_at) end
+                         and s.party_id is not distinct from coalesce(i.customer_party_id,p.vendor_party_id)
+                         and (
+                           (s.document_type='invoice' and s.direction='PAY_CUSTOMER'
+                            and o.from_account_id is null and o.to_account_id is not null
+                            and r.to_account_id is null and r.from_account_id=
+                                case when s.status='SETTLED' then s.account_id else o.to_account_id end
+                            and ((o.source_type='invoice' and o.source_id=s.document_id)
+                              or (o.source_type='receivable_payment' and exists(
+                                  select 1 from receivable_payments rp
+                                  join receivables rec on rec.company_id=rp.company_id and rec.id=rp.receivable_id
+                                  where rp.company_id=s.company_id and rp.id=o.source_id
+                                    and rec.invoice_id=s.document_id and rp.reversed_at is not null
+                                    and rp.reversed_by_transaction_id=r.id and rp.amount=o.amount
+                                    and rp.account_id=o.to_account_id))))
+                           or
+                           (s.document_type='purchase' and s.direction='RECEIVE_VENDOR'
+                            and o.to_account_id is null and o.from_account_id is not null
+                            and r.from_account_id is null and r.to_account_id=
+                                case when s.status='SETTLED' then s.account_id else o.from_account_id end
+                            and ((o.source_type='purchase' and o.source_id=s.document_id)
+                              or (o.source_type='purchase_payment' and exists(
+                                  select 1 from purchase_payments pp
+                                  where pp.company_id=s.company_id and pp.id=o.source_id
+                                    and pp.purchase_id=s.document_id and pp.reversed_at is not null
+                                    and pp.reversed_by_transaction_id=r.id and pp.amount=o.amount
+                                    and pp.account_id=o.from_account_id))))
+                         ), false) as invalid_evidence
+                from refund_settlements s
+                left join invoices i on s.document_type='invoice'
+                    and i.id=s.document_id and i.company_id=s.company_id
+                left join purchases p on s.document_type='purchase'
+                    and p.id=s.document_id and p.company_id=s.company_id
+                left join account_transactions o on o.id=s.original_transaction_id and o.company_id=s.company_id
+                left join account_transactions r on r.id=s.reversal_transaction_id and r.company_id=s.company_id
+                where s.company_id=:company
+                  and (cast(:stores as uuid[]) is null
+                       or coalesce(i.store_id,p.store_id)=any(cast(:stores as uuid[])))
+            ), classified as (
+                select *, (invalid_evidence or document_status is distinct from 'CANCELLED' or cancelled_on is null
+                    or (document_type='invoice' and direction<>'PAY_CUSTOMER')
+                    or (document_type='purchase' and direction<>'RECEIVE_VENDOR')
+                    or (status='PENDING' and settled_on is not null)
+                    or (status='SETTLED' and (settled_on is null or settled_on < cancelled_on))
+                    or status not in ('PENDING','SETTLED')) as invalid
+                from scoped
+            )
+            select count(*) filter (where not invalid and cancelled_on<=:as_of
+                       and (status='PENDING' or settled_on>:as_of)
+                       and direction='PAY_CUSTOMER') as customer_count,
+                   coalesce(sum(amount) filter (where not invalid and cancelled_on<=:as_of
+                       and (status='PENDING' or settled_on>:as_of)
+                       and direction='PAY_CUSTOMER'),0) as customer_amount,
+                   count(*) filter (where not invalid and cancelled_on<=:as_of
+                       and (status='PENDING' or settled_on>:as_of)
+                       and direction='RECEIVE_VENDOR') as vendor_count,
+                   coalesce(sum(amount) filter (where not invalid and cancelled_on<=:as_of
+                       and (status='PENDING' or settled_on>:as_of)
+                       and direction='RECEIVE_VENDOR'),0) as vendor_amount,
+                   count(*) filter (where invalid) as excluded_invalid_count
+            from classified
+        """), {"company": self.company_id, "stores": stores, "as_of": as_of}).mappings().one()
+        return jsonable_encoder({
+            "as_of": as_of, **dict(row),
+            "limitation": "Effective-date view of recorded full legacy refunds, not a general-ledger balance. "
+                          "It excludes unsupported refunds and records with missing or inconsistent details. "
+                          "Backdated entries are included; this is not a historical audit of what was known then.",
+        })
 
     def settle(self, settlement_id: str, payload: RefundSettle, *, commit: bool = True) -> dict:
         _require_accounts_access(self.db)
-        settlement = self.db.execute(text("""select * from refund_settlements where id=cast(:id as uuid) and company_id=:company for update"""),
-                                     {"id": settlement_id, "company": self.company_id}).mappings().first()
+        lock_period_for_write(self.db, self.company_id, "Refund settlement")
+        settlement = self.db.execute(text("""select s.* from refund_settlements s
+            where s.id=cast(:id as uuid) and s.company_id=:company
+              and (cast(:stores as uuid[]) is null or exists(
+                select 1 from invoices i where s.document_type='invoice'
+                  and i.company_id=s.company_id and i.id=s.document_id and i.store_id=any(cast(:stores as uuid[]))
+                union all
+                select 1 from purchases p where s.document_type='purchase'
+                  and p.company_id=s.company_id and p.id=s.document_id and p.store_id=any(cast(:stores as uuid[]))
+              )) for update of s"""),
+            {"id": settlement_id, "company": self.company_id,
+             "stores": allowed_stores(self.db.info.get("tenant_context"))}).mappings().first()
         if not settlement:
             raise HTTPException(404, "Refund settlement not found")
         if settlement["status"] != "PENDING":
             raise HTTPException(409, "This refund is already settled")
         reversal = self.db.execute(text("select * from account_transactions where id=:id and company_id=:company for update"),
-                                   {"id": settlement["reversal_transaction_id"], "company": self.company_id}).mappings().one()
-        original = self.db.execute(text("select transaction_date from account_transactions where id=:id and company_id=:company"),
-                                   {"id": settlement["original_transaction_id"], "company": self.company_id}).mappings().one()
+                                   {"id": settlement["reversal_transaction_id"], "company": self.company_id}).mappings().first()
+        original = self.db.execute(text("""select * from account_transactions
+                where id=:id and company_id=:company for update"""),
+                                   {"id": settlement["original_transaction_id"], "company": self.company_id}).mappings().first()
+        if not original or not reversal:
+            raise HTTPException(409, "Refund payment evidence is missing; reconcile before settling")
+        if reversal.get("cash_gl_voucher_id") is not None:
+            raise HTTPException(422, "Settlement of a ledger-linked refund reversal is unsupported")
+        if original.get("cash_gl_voucher_id") is not None:
+            raise HTTPException(422, "Settlement of a ledger-linked original payment is unsupported")
+        direction = settlement["direction"]
+        is_customer = direction == "PAY_CUSTOMER" and settlement["document_type"] == "invoice"
+        is_vendor = direction == "RECEIVE_VENDOR" and settlement["document_type"] == "purchase"
+        if (not (is_customer or is_vendor)
+                or original["reversal_of_transaction_id"] is not None
+                or reversal["reversal_of_transaction_id"] != original["id"]
+                or reversal["amount"] != settlement["amount"]
+                or original["amount"] != settlement["amount"]
+                or reversal["from_account_id"] != original["to_account_id"]
+                or reversal["to_account_id"] != original["from_account_id"]
+                or (is_customer and (original["from_account_id"] is not None or original["to_account_id"] is None))
+                or (is_vendor and (original["from_account_id"] is None or original["to_account_id"] is not None))):
+            raise HTTPException(409, "Refund payment evidence is inconsistent; reconcile before settling")
+        if not _refund_source_matches(self.db, self.company_id, settlement, original, reversal):
+            raise HTTPException(409, "Refund source evidence is inconsistent; reconcile before settling")
         account = self.db.execute(text("select id from accounts where id=cast(:id as uuid) and company_id=:company and is_active"),
                                   {"id": payload.account_id, "company": self.company_id}).scalar_one_or_none()
         if not account:
@@ -201,6 +368,8 @@ class RefundSettlementsService:
         settled_on = payload.settled_on or date.today()
         if settled_on < original["transaction_date"]:
             raise HTTPException(422, "The refund cannot be dated before the original payment")
+        if settled_on < reversal["transaction_date"]:
+            raise HTTPException(422, "The refund cannot be dated before the cancellation")
         if settled_on > date.today():
             raise HTTPException(422, "The refund date cannot be in the future")
         assert_period_open(self.db, self.company_id, reversal["transaction_date"], "Settling a refund")

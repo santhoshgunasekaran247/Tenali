@@ -1,8 +1,9 @@
 import { FloatingAlert } from "../components/Notifications";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { GstReconciliation } from "../components/GstReconciliation";
 import { PortalHomeLink } from "../components/PortalHomeLink";
+import { AuditorPack } from "../components/AuditorPack";
 
 type ExportState = {
   loading: boolean;
@@ -33,6 +34,18 @@ export function ReportsPage() {
   const [toDate, setToDate] = useState<string>(todayIso());
   const [asOfDate, setAsOfDate] = useState<string>(todayIso());
   const [states, setStates] = useState<Record<string, ExportState>>({});
+  const [gstRegistered, setGstRegistered] = useState<boolean | null>(null);
+  const [gstStatusError, setGstStatusError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void api.company().then(company => {
+      if (active) setGstRegistered(company.gst_registered !== false);
+    }).catch(failure => {
+      if (active) setGstStatusError(failure instanceof Error ? failure.message : "Could not load company GST registration.");
+    });
+    return () => { active = false; };
+  }, []);
 
   const periodError = useMemo(() => {
     if (!fromDate || !toDate) return "Select both period dates.";
@@ -60,7 +73,7 @@ export function ReportsPage() {
     <div className="ops-page reports-page">
       <section className="ops-hero">
         <PortalHomeLink />
-        <p className="eyebrow">Operational CSV exports</p>
+        <p className="eyebrow">Downloads for your CA</p>
         <h1>Reports & Exports</h1>
         <p>
           Export records for a selected period. Check completeness and filing suitability with your CA.
@@ -68,6 +81,8 @@ export function ReportsPage() {
       </section>
 
       <section className="ops-grid ops-grid-single">
+        <AuditorPack />
+
         <article className="ops-card">
           <div className="ops-card-head">
             <h2>Period Filters</h2>
@@ -82,7 +97,7 @@ export function ReportsPage() {
               <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
             </label>
             <label>
-              Aging As Of
+              "Who owes whom" as of
               <input type="date" value={asOfDate} onChange={(event) => setAsOfDate(event.target.value)} />
             </label>
           </div>
@@ -136,9 +151,9 @@ export function ReportsPage() {
 
         <article className="ops-card">
           <div className="ops-card-head">
-            <h2>Aging Reports</h2>
+            <h2>Who owes whom, and for how long</h2>
           </div>
-          <p className="ops-copy-note">Uses Aging As Of date.</p>
+          <p className="ops-copy-note">Uses the "who owes whom" date above.</p>
           <div className="reports-actions-row">
             <button
               className="btn"
@@ -150,7 +165,7 @@ export function ReportsPage() {
                 )
               }
             >
-              {states.arAging?.loading ? "Exporting..." : "Export AR Aging"}
+              {states.arAging?.loading ? "Exporting..." : "Download: customers who owe us"}
             </button>
             <button
               className="btn"
@@ -162,13 +177,22 @@ export function ReportsPage() {
                 )
               }
             >
-              {states.apAging?.loading ? "Exporting..." : "Export AP Aging"}
+              {states.apAging?.loading ? "Exporting..." : "Download: suppliers we owe"}
             </button>
           </div>
           {states.arAging?.error ? <p className="ops-error">AR aging: {states.arAging.error}</p> : null}
           {states.apAging?.error ? <p className="ops-error">AP aging: {states.apAging.error}</p> : null}
         </article>
-        <GstReconciliation fromDate={fromDate} toDate={toDate} invalid={!!periodError}/>
+        {gstStatusError ? <article className="ops-card" role="alert">
+          <div className="ops-card-head"><h2>GST reconciliation unavailable</h2></div>
+          <p>Could not check the company's GST registration, so GST reconciliation is not shown.</p>
+          <p className="ops-error">{gstStatusError}</p>
+        </article> : gstRegistered === false ? <article className="ops-card">
+          <div className="ops-card-head"><h2>GST reconciliation</h2></div>
+          <p className="ops-copy-note">This company is not GST registered, so it does not file GST returns or claim supplier GST back. GST charged by suppliers is part of the purchase cost.</p>
+        </article> : gstRegistered === true ?
+          <GstReconciliation fromDate={fromDate} toDate={toDate} invalid={!!periodError}/> :
+          <article className="ops-card" role="status"><h2>GST reconciliation</h2><p>Checking company GST registration…</p></article>}
       </section>
     </div>
   );

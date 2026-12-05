@@ -58,7 +58,7 @@ export function OperationsDashboard() {
     <header className="ops-hero dashboard-hero">
       <Link className="portal-home-link" to="/portal">Back to Operations Portal</Link>
       <div className="dashboard-heading">
-        <div className="dashboard-title-block"><p className="dashboard-eyebrow">WORKSPACE / OVERVIEW</p><h1 id="dashboard-title">Operations dashboard</h1><p>Live records from your accessible modules and stores.</p></div>
+        <div className="dashboard-title-block"><p className="dashboard-eyebrow">WORKSPACE / OVERVIEW</p><h1 id="dashboard-title">Operations dashboard</h1><p>Live records from your accessible modules and stores. For ledger balances, profit &amp; loss and the balance sheet, open <Link to="/portal/accounting/guide">Accounting</Link>.</p></div>
       <div className="dashboard-filters"><label>Store<select value={storeId} onChange={event => setStoreId(event.target.value)}><option value="">All accessible stores</option>{stores.map(store => <option key={store.id} value={store.id}>{store.name}{!store.is_active ? " (inactive)" : ""}</option>)}</select></label>
         <label>Reporting period<select value={period} onChange={event => setPeriod(event.target.value as "month" | "day" | "range")}><option value="month">Monthly</option><option value="day">Daily</option><option value="range">Date range</option></select></label>
         {period === "month" ? <label>Reporting month<input type="month" required value={month} onChange={event => setMonth(event.target.value)} /></label> : null}
@@ -90,7 +90,7 @@ export function OperationsDashboard() {
             <p className="dashboard-caption">Workspace-wide, across all dates.</p>
             <div className="dashboard-follow-up-grid">
               {data.borrowing_outstanding !== null ? <Link className="dashboard-follow-up-card" to="/portal/settlements"><span>Net borrowing outstanding</span><strong>{money(data.borrowing_outstanding)}</strong><small>Borrowed less repaid</small></Link> : null}
-              {data.refunds_pending ? <><Link className="dashboard-follow-up-card" to="/portal/settlements/refunds"><span>Refunds to pay customers</span><strong>{money(data.refunds_pending.customer_amount)}</strong><small>{quantity(data.refunds_pending.customer_count)} awaiting settlement</small></Link><Link className="dashboard-follow-up-card" to="/portal/settlements/refunds"><span>Vendor refunds to receive</span><strong>{money(data.refunds_pending.vendor_amount)}</strong><small>{quantity(data.refunds_pending.vendor_count)} awaiting settlement</small></Link></> : null}
+              {data.refunds_pending ? <><Link className="dashboard-follow-up-card" to="/portal/settlements/refunds"><span>Refunds to pay customers</span><strong>{money(data.refunds_pending.customer_amount)}</strong><small>{quantity(data.refunds_pending.customer_count)} awaiting settlement</small></Link><Link className="dashboard-follow-up-card" to="/portal/settlements/refunds"><span>Supplier refunds to receive</span><strong>{money(data.refunds_pending.vendor_amount)}</strong><small>{quantity(data.refunds_pending.vendor_count)} awaiting settlement</small></Link></> : null}
             </div>
           </article> : null}
         </div>
@@ -101,8 +101,8 @@ export function OperationsDashboard() {
         <div className="dashboard-totals">
           {data.sales ? <Link to="/portal/billing"><span>Sales invoiced</span><strong>{money(data.sales.total)}</strong><small>{data.sales.invoices} invoices</small></Link> : null}
           {data.purchases ? <Link to="/portal/purchases"><span>Purchase bills</span><strong>{money(data.purchases.total)}</strong><small>{data.purchases.bills} bills</small></Link> : null}
-          {data.cash_flow ? <div className="dashboard-total"><span>Net account cash flow</span><strong>{money(data.cash_flow.net)}</strong><small>Money in {money(data.cash_flow.inflow)} minus money out {money(data.cash_flow.outflow)}</small></div> : null}
-          {data.outflow ? <Link to="/portal/accounts"><span>Account outflow</span><strong>{money(data.outflow.total)}</strong><small>{data.outflow.entries} payments · workspace-wide</small></Link> : null}
+          {data.cash_flow ? <div className="dashboard-total"><span>Money in minus money out (not profit)</span><strong>{money(data.cash_flow.net)}</strong><small>Money in {money(data.cash_flow.inflow)} minus money out {money(data.cash_flow.outflow)}</small></div> : null}
+          {data.outflow ? <Link to="/portal/accounts"><span>Money paid out</span><strong>{money(data.outflow.total)}</strong><small>{data.outflow.entries} payments · workspace-wide</small></Link> : null}
         </div>
         <p className="dashboard-caption">Sales and purchase bills reflect documents not cancelled by the end of the selected period. Profit is not shown: reliable cost of goods sold, inventory valuation and other expenses are not available.</p>
         {data.outflow ? <p className="dashboard-caption">Cash flow includes recorded external account movements, including loans, owner transactions, tax and refunds. Transfers between accounts are excluded; reversals appear in the period they occur. It is not profit and is workspace-wide.</p> : storeId ? <p className="dashboard-caption">Account cash flow is workspace-wide and unavailable for a single store.</p> : null}

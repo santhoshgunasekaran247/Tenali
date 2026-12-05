@@ -230,7 +230,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_incomplete_purchase_collects_missing_fields_together(self):
         payload = {"vendor_party_id": str(uuid4()), "store_id": str(uuid4()), "purchase_date": "2026-11-12",
-                   "received_now": True, "amount_paid": 0,
+                   "bill_number": "SUP-1001", "received_now": True, "amount_paid": 0,
                    "lines": [{"description": "Brass jar", "hsn": "1234", "quantity": "100", "rate": "10",
                               "gst_rate": "5", "price_includes_gst": True}]}
         self.assertEqual(missing_fields("purchase_create", payload), [])
@@ -437,7 +437,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(choice_value("place_of_supply", "Tamil Nadu"), "33 - Tamil Nadu")
         self.assertIsNone(choice_value("place_of_supply", "99"))
         schema = workflow_schema("purchase_create")
-        self.assertEqual(schema["properties"]["receipt_type"]["enum"], ["PRODUCT", "STOCK", "SERVICE"])
+        self.assertEqual(schema["properties"]["receipt_type"]["enum"], ["PRODUCT", "SERVICE"])
+        self.assertEqual(choice_value("receipt_type", "stock items"), "PRODUCT")
         self.assertIn("33 - Tamil Nadu", workflow_schema("invoice_create")["properties"]["place_of_supply"]["enum"])
         from app.services.parties_service import ALLOWED_PARTY_TYPES
         for action in ("party_create", "party_update"):
@@ -573,7 +574,7 @@ class WorkflowTests(unittest.TestCase):
         service = self.service()
         product, vendor = str(uuid4()), str(uuid4())
         payload = {"vendor_party_id": vendor, "store_id": str(uuid4()), "purchase_date": "2026-11-12",
-                   "fully_paid": True, "account_id": str(uuid4()), "payment_mode": "Bank",
+                   "bill_number": "SUP-1001", "fully_paid": True, "account_id": str(uuid4()), "payment_mode": "Bank",
                    "received_now": True, "lines": [{"product_id": product, "description": "Bottle",
                        "hsn": "1234", "quantity": 100, "rate": 10, "gst_rate": 18,
                        "price_includes_gst": False, "selling_price": 15}]}

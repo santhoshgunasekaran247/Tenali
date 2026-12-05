@@ -40,9 +40,9 @@ test("cancellation with reversed payments points to refund settlement first", ()
 test("purchase guidance follows receipt and payment state", () => {
   const pending = nextSteps({ method: "POST", path: "/purchases", ok: true, data: { receipt_status: "PENDING", payment_status: "UNPAID" } });
   assert.match(pending.steps[0].label, /Confirm receipt/);
-  assert.ok(pending.steps.some(step => /Pay the vendor/.test(step.label)));
+  assert.ok(pending.steps.some(step => /Pay the supplier/.test(step.label)));
   const done = nextSteps({ method: "POST", path: "/purchases", ok: true, data: { receipt_status: "RECEIVED", payment_status: "PAID" } });
-  assert.ok(!done.steps.some(step => /Pay the vendor|Confirm receipt/.test(step.label)));
+  assert.ok(!done.steps.some(step => /Pay the supplier|Confirm receipt/.test(step.label)));
 });
 
 test("period lock, reopen and closed-period failure lead through the close cycle", () => {
@@ -88,7 +88,7 @@ test("single-person workflow includes stock, refunds and the period lock cycle",
     assert.match(portal, new RegExp(`id: "${id}"`));
   }
   assert.match(portal, /path: "\/portal\/accounts#period-locks"/);
-  assert.match(portal, /adminMaintenanceLinks\.some\(item => item\.path === base\)/);
+  assert.match(portal, /visible\.some\(entry => entry\.path === base\)/);
   assert.match(src("pages/AccountsPage.tsx"), /id="period-locks"/);
   assert.match(src("pages/InventoryPage.tsx"), /view==='alerts'\|\|view==='check'/);
 });

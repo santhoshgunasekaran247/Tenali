@@ -18,6 +18,8 @@ function hooks() {
   const states = [], effects = [];
   let index = 0, pending = [];
   const react = {...React,
+    useCallback: fn => fn,
+    useMemo: fn => fn(),
     useState(initial) {
       const i = index++;
       if (!(i in states)) states[i] = typeof initial === "function" ? initial() : initial;
@@ -101,7 +103,7 @@ test("both screens refresh the server page after mutations and retain search con
       setSearch: value => calls.push(value), setSize() {}, previous() {}, advance() {}};
     const CursorPagination = () => null;
     const api = {stores: async () => ({items: []}), inventoryUpdateMaster: async () => { calls.push("updated"); }, inventoryCreateLookup: async () => { calls.push("created"); }};
-    const authRequest = async url => { calls.push("updated", url); return {items: []}; };
+    const authRequest = async url => { if (url === "/roles") return {roles: [], menus: []}; calls.push("updated", url); return {items: []}; };
     const overrides = {react: h.react, "../components/CursorPagination": {CursorPagination}, "../api": {api},
       "../components/MastersNavigation": {MastersNavigation: () => null},
       "../features/drafts": {useDraftState: (_key, initial) => h.react.useState(initial)},

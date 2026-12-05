@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.services.borrowing_ledger import OPENING_DIRECTIONS, available_repayment
 from app.services.collection_ledger import lock_receivable, sync_invoice_without_receivable, sync_receivable
-from app.services.period_lock_service import assert_period_open
+from app.services.period_lock_service import assert_period_open, lock_period_for_write
 from app.services.purchase_ledger import sync_purchase_payments
 
 RESET_CONFIRMATION = "DELETE ALL TRANSACTIONS"
@@ -411,6 +411,18 @@ class TransactionDeletionService:
         return changes
 
     def _render(self, plan: Plan, cascade: bool, lock: bool = False) -> dict:
+        ids = list(plan.rows.get("account_transactions", {}))
+        if plan.kind == "all":
+            linked = self._one("""select 1 as found from account_transactions t
+                where company_id=:company and to_jsonb(t)->>'cash_gl_voucher_id' is not null limit 1""")
+        elif ids:
+            linked = self._one("""select 1 as found from account_transactions t
+                where company_id=:company and id=any(cast(:ids as uuid[]))
+                  and to_jsonb(t)->>'cash_gl_voucher_id' is not null limit 1""", ids=ids)
+        else:
+            linked = None
+        if linked:
+            plan.block("Ledger-posted account transactions cannot be deleted; reverse them instead.")
         stock = self._stock_changes(plan, lock) if plan.kind != "all" else []
         accounts = self._account_changes(plan) if plan.kind != "all" else []
         if plan.kind == "all":
@@ -449,6 +461,7 @@ class TransactionDeletionService:
     def delete(self, kind: str, record_id: str | None, token: str, confirm_text: str, reason: str, cascade: bool = False,
                *, commit: bool = True) -> dict:
         identity = self._require_admin()
+        lock_period_for_write(self.db, self.company_id, "Transaction deletion")
         self.db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"{self.company_id}:transaction-deletion"})
         plan = self._build(kind, record_id, lock=True)
         preview = self._render(plan, cascade, lock=True)

@@ -29,7 +29,10 @@ contain supplied public HTTPS logos or category pictures, never guessed URLs. Th
 file columns are available in the workbook.
 Use square images: products 1000x1000 px, brand logos 600x600 px, categories 800x800 px,
 PNG/JPEG/WebP under 1 MiB. Keep products un-stretched on a white or requested backdrop.
-Use | between multiple category or label names. Set image_index to the zero-based
+Use | between multiple category or label names. Labels may be any name the user gives
+(for example Best seller or Specials); never invent labels. Set inventory_purpose to own_use
+only when the user says the items are for the business's own use (packing material, supplies);
+otherwise leave it null (goods for sale). brand_description only when supplied. Set image_index to the zero-based
 image reference index only for an image that visibly contains the product.
 When numbered photo panels are provided, set image_box to the matching region:N
 identifier (label R1 means region:1), AND product_box to the tight object rectangle
@@ -67,6 +70,7 @@ class CatalogRow(BaseModel):
     description: str | None
     image_url: str | None = None
     brand: str | None
+    brand_description: str | None = None
     categories: str | None
     hsn_code: str | None
     hsn_description: str | None
@@ -75,6 +79,7 @@ class CatalogRow(BaseModel):
     labels: str | None
     selling_price: str | None
     discount_percent: str | None = None
+    inventory_purpose: Literal["for_sale", "own_use"] | None = None
     image_background: str | None
     brand_image_url: str | None = None
     category_image_url: str | None = None

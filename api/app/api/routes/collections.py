@@ -1,7 +1,7 @@
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,9 @@ from app.schemas.collections import (
     ReceivableReminderUpdate,
     ReceivableStatusUpdate,
     ReminderListResponse,
+    TestGstCollectionListResponse,
 )
+from app.services.access import check_module
 from app.services.collections_service import CollectionsService
 
 router = APIRouter()
@@ -66,6 +68,23 @@ def collect_receivable(
         company_id=company_id,
         payload=payload,
     )
+
+
+@router.get("/receivables/{receivable_id}/test-gst-collections", response_model=TestGstCollectionListResponse)
+def list_test_gst_collections(
+    receivable_id: UUID,
+    request: Request,
+    page_size: int = Query(25, ge=1, le=100),
+    cursor: str | None = Query(None, max_length=1000),
+    db: Session = Depends(get_db),
+):
+    identity = getattr(request.state, "tenant", None)
+    if not identity:
+        raise HTTPException(401, "Workspace access is required")
+    check_module(identity, "/collections")
+    check_module(identity, "/accounts")
+    return CollectionsService(db).list_test_gst_collections(
+        str(receivable_id), str(identity["company_id"]), page_size, cursor)
 
 
 @router.patch("/receivables/{receivable_id}", response_model=ReceivableOut)

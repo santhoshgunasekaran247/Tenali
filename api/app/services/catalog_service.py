@@ -202,7 +202,17 @@ class CatalogService:
                 order by sort_order, {entity_column}
             """), {"company_id": resolved_company_id, "section_id": str(row["id"])}).scalars().all()
             row[response_key] = [items_by_id[str(item_id)] for item_id in item_ids if str(item_id) in items_by_id]
-            if not row["configuration"].get("selected_only", False):
+            source_label = row["configuration"].get("source_label") if row["section_type"] == "products" else None
+            if source_label:
+                label_ids = {str(product_id) for product_id in self.db.execute(text("""
+                    select assignment.product_id from product_tag_products assignment
+                    join product_tags tag on tag.company_id = assignment.company_id and tag.id = assignment.tag_id
+                    where assignment.company_id = :company_id and tag.code = :code
+                """), {"company_id": resolved_company_id, "code": source_label}).scalars().all()}
+                ordered = [item for item in row[response_key] if str(item["id"]) in label_ids]
+                seen = {str(item["id"]) for item in ordered}
+                row[response_key] = ordered + [item for key, item in items_by_id.items() if key in label_ids and key not in seen]
+            elif not row["configuration"].get("selected_only", False):
                 selected = {str(item["id"]) for item in row[response_key]}
                 row[response_key].extend(item for key, item in items_by_id.items() if key not in selected)
             sections.append(row)
@@ -224,6 +234,7 @@ class CatalogService:
         brand: str | None = None,
         category: str | None = None,
         search: str | None = None,
+        label: str | None = None,
     ) -> dict:
         resolved_company_id = self._resolve_company_id(company_id)
 
@@ -284,7 +295,28 @@ class CatalogService:
             )"""
             params["search"] = f"%{search.strip()}%"
 
-        query += " order by p.home_order asc, p.name asc"
+        selected_label = None
+        if label:
+            selected_label = self.db.execute(text("""
+                select code, name from product_tags where company_id = :company_id and code = :label_code
+            """), {"company_id": resolved_company_id, "label_code": label}).mappings().first()
+            query += """ and exists (
+                select 1 from product_tag_products assignment
+                join product_tags tag on tag.company_id = assignment.company_id and tag.id = assignment.tag_id
+                where assignment.company_id = p.company_id and assignment.product_id = p.id and tag.code = :label_code
+            )"""
+            params["label_code"] = label
+            query += """ order by coalesce((
+                select placement.sort_order from storefront_sections section
+                join storefront_section_products placement
+                  on placement.company_id = section.company_id and placement.section_id = section.id
+                where section.company_id = p.company_id and section.section_type = 'products'
+                  and section.is_enabled = true and section.configuration->>'source_label' = :label_code
+                  and placement.product_id = p.id
+                order by section.sort_order, section.id limit 1
+            ), 2147483647), p.home_order asc, p.name asc"""
+        else:
+            query += " order by p.home_order asc, p.name asc"
 
         products = self.db.execute(text(query), params).mappings().all()
 
@@ -306,6 +338,7 @@ class CatalogService:
             "products": [_public_product(row) for row in products],
             "selected_brand": _to_dict(selected_brand) if selected_brand else None,
             "selected_category": _to_dict(selected_category) if selected_category else None,
+            "selected_label": dict(selected_label) if selected_label else None,
         }
 
     def product_detail(self, product_id: str, company_id: str | None = None) -> dict:

@@ -80,7 +80,24 @@ class StoresService:
             if not account:
                 raise HTTPException(422, "Settlement account must be an active account of this company")
 
-    def create_store(self, payload: StoreInput, *, commit: bool = True) -> dict:
+    def _create_money_accounts(self, store: dict) -> None:
+        """Give a new shop its own cash drawer, UPI and card machine accounts, each linked to its ledger."""
+        from app.schemas.accounts import AccountCreate
+        from app.services.accounts_service import AccountsService
+        from app.services.payment_accounts import link_upi_to_only_bank
+
+        if not self.db.execute(text(
+                "select to_regprocedure('public.link_money_account_ledger(uuid,uuid)') is not null")).scalar_one():
+            return
+        accounts = AccountsService(self.db)
+        for channel, label in (("cash", "cash drawer"), ("upi", "UPI"), ("card", "card machine")):
+            created = accounts.create_account(self.company_id, AccountCreate(
+                nickname=f"{store['name']} {label}", account_type="cash" if channel == "cash" else "bank",
+                payment_channel=channel, store_id=store["id"]), commit=False)
+            if channel == "upi":
+                link_upi_to_only_bank(self.db, self.company_id, str(created["id"]))
+
+    def create_store(self, payload: StoreInput, *, commit: bool = True, create_money_accounts: bool = True) -> dict:
         self._validate(payload, None)
         values = payload.model_dump()
         values.update(company=self.company_id, holds_stock=payload.kind != "online")
@@ -103,6 +120,8 @@ class StoresService:
             if "stores_company_id_code_key" in str(error):
                 raise HTTPException(409, f"Store code {payload.code} already exists") from error
             raise HTTPException(422, "Store could not be saved; check the code, GSTIN and contact details") from error
+        if create_money_accounts and payload.kind == "offline" and payload.is_active:
+            self._create_money_accounts(dict(row))
         if commit:
             self.db.commit()
         return dict(row)

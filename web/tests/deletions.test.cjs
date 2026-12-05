@@ -39,9 +39,9 @@ test("cancelling a paid document explains reversal and refund settlement; unpaid
   const paid = cancellation.cancellationEffects("invoice", 1500);
   assert.equal(paid.length, 3);
   assert.match(paid[1], /reversed \(nothing is deleted\).*pay back to the customer/);
-  assert.match(cancellation.cancellationEffects("purchase", 10)[1], /vendor must return/);
+  assert.match(cancellation.cancellationEffects("purchase", 10)[1], /supplier must return/);
   assert.equal(cancellation.refundDirectionLabel("PAY_CUSTOMER"), "Pay back to customer");
-  assert.equal(cancellation.refundDirectionLabel("RECEIVE_VENDOR"), "Receive back from vendor");
+  assert.equal(cancellation.refundDirectionLabel("RECEIVE_VENDOR"), "Receive back from supplier");
 });
 
 test("cancel needs a reason, refund acknowledgement when paid, and the document number typed back", () => {

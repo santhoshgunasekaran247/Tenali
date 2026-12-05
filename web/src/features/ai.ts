@@ -65,7 +65,7 @@ export type OperationWorkflow = {
 export function draftDescription(draft: ActionDraft): string {
   const payload = draft.payload;
   if (draft.action_key === "purchase_bundle_create") {
-    const vendor = typeof payload.vendor_name === "string" && payload.vendor_name.trim() ? payload.vendor_name.trim() : "Vendor required";
+    const vendor = typeof payload.vendor_name === "string" && payload.vendor_name.trim() ? payload.vendor_name.trim() : "Supplier required";
     const product = typeof payload.product_name === "string" && payload.product_name.trim() ? payload.product_name.trim() : "Product required";
     const quantity = payload.quantity == null ? "" : ` x ${String(payload.quantity)}`;
     return `${vendor} · ${product}${quantity}`;

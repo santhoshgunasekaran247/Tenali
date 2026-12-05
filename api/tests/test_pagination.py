@@ -24,6 +24,43 @@ from app.services.quotation_service import QuotationService
 
 
 class PaginationTests(unittest.TestCase):
+    def test_journal_quarter_half_year_and_financial_year_default_windows(self):
+        service = object.__new__(AccountsService)
+        examples = (
+            (date(2026, 3, 31), date(2026, 1, 1), date(2025, 10, 1)),
+            (date(2026, 4, 1), date(2026, 4, 1), date(2026, 4, 1)),
+            (date(2026, 9, 30), date(2026, 7, 1), date(2026, 4, 1)),
+            (date(2026, 10, 1), date(2026, 10, 1), date(2026, 10, 1)),
+        )
+        with patch("app.services.accounts_service.date", wraps=date) as clock:
+            for today, quarter, half in examples:
+                clock.today.return_value = today
+                with self.subTest(today=today):
+                    self.assertEqual(service._resolve_journal_window("quarterly", None, None)[:3],
+                                     ("quarterly", quarter, today))
+                    self.assertEqual(service._resolve_journal_window("half_yearly", None, None)[:3],
+                                     ("half_yearly", half, today))
+                    fiscal = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+                    self.assertEqual(service._resolve_journal_window("financial_yearly", None, None)[:3],
+                                     ("financial_yearly", fiscal, today))
+        with self.assertRaises(HTTPException):
+            service._resolve_journal_window("half_yearly'); drop table accounts;--", None, None)
+
+    def test_journal_unspecified_start_uses_selected_end_date(self):
+        service = object.__new__(AccountsService)
+        end = "2026-03-31"
+        for period, start in (
+            ("daily", date(2026, 3, 31)), ("weekly", date(2026, 3, 25)),
+            ("monthly", date(2026, 3, 1)), ("quarterly", date(2026, 1, 1)),
+            ("half_yearly", date(2025, 10, 1)), ("yearly", date(2026, 1, 1)),
+            ("financial_yearly", date(2025, 4, 1)),
+        ):
+            with self.subTest(period=period):
+                self.assertEqual(service._resolve_journal_window(period, None, end)[:3],
+                                 (period, start, date(2026, 3, 31)))
+        self.assertEqual(service._resolve_journal_window("monthly", "2026-01-15", end)[1],
+                         date(2026, 1, 15))
+
     def test_inventory_products_page_filters_and_enriches_only_page_ids(self):
         class FakeResult:
             def mappings(self):
@@ -403,22 +440,27 @@ class PaginationTests(unittest.TestCase):
                 return [{"id": UUID(int=value), self.field: date(2026, 1, 1),
                          "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc)} for value in (3, 2, 1)]
 
+            def scalar(self):
+                return None
+
+            def scalar_one(self):
+                return False
+
         class FakeDb:
             info = {"tenant_context": {"store_ids": [str(UUID(int=9))]}}
 
             def __init__(self, field):
                 self.field = field
 
-            def execute(self, query, params):
-                self.query, self.params = str(query), dict(params)
+            def execute(self, query, params=None):
+                self.query, self.params = str(query), dict(params or {})
                 return FakeResult(self.field)
 
         for cls, method, field, filter_name, filter_value in (
             (BillingService, "list_invoices", "invoice_date", "collection_status", "UNPAID"),
             (PurchasesService, "list_purchases", "purchase_date", "payment_status", "PARTIAL"),
         ):
-            service = object.__new__(cls)
-            service.db = FakeDb(field)
+            service = cls(FakeDb(field))
             service._ensure_tables = lambda: None
             service._resolve_company_id = lambda _: "company"
             call = getattr(service, method)
@@ -467,6 +509,8 @@ class PaginationTests(unittest.TestCase):
                          "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc)} for value in (3, 2, 1)]
 
         class FakeDb:
+            info = {"tenant_context": {"store_ids": None}}
+
             def execute(self, query, params):
                 self.query, self.params = str(query), dict(params)
                 return FakeResult()
@@ -474,7 +518,7 @@ class PaginationTests(unittest.TestCase):
         service = object.__new__(RefundSettlementsService)
         service.db = FakeDb()
         service.company_id = "company"
-        service.summary = lambda: {"customer_count": 8}
+        service.summary = lambda **kwargs: {"customer_count": 8}
         first = service.list("PENDING", page_size=2)
         self.assertEqual(first["summary"]["customer_count"], 8)
         self.assertEqual(len(first["items"]), 2)

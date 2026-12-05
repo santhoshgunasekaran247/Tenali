@@ -24,19 +24,19 @@ const SUCCESS_RULES: Rule[] = [
   ], "If the invoice was already reported in a filed GSTR-1, also record a credit note in your GST return.")),
   route("POST", "/purchases/:id/cancel", data => cancelled("Purchase bill cancelled", data, [
     { label: "Record the corrected bill if goods were still bought", path: "/portal/purchases" },
-  ], "If the vendor already reported this bill, ask them for a credit note so GSTR-2B matches.")),
+  ], "If the supplier already reported this bill, ask them for a credit note so GSTR-2B matches.")),
   route("POST", "/purchases", data => ({
     title: "Purchase recorded",
     steps: [
       ...(data.receipt_status === "PENDING" ? [{ label: "Confirm receipt when the goods arrive so stock is added", path: "/portal/purchases" }] : [{ label: "Review new product drafts and stock", path: "/portal/inventory" }]),
-      ...(data.payment_status && data.payment_status !== "PAID" ? [{ label: "Pay the vendor and record the payment", path: "/portal/purchases" }] : []),
-      { label: "Attach the vendor bill", path: "/portal/purchases" },
+      ...(data.payment_status && data.payment_status !== "PAID" ? [{ label: "Pay the supplier and record the payment", path: "/portal/purchases" }] : []),
+      { label: "Attach the supplier bill", path: "/portal/purchases" },
     ],
   })),
   route("POST", "/purchases/:id/payments", data => ({
-    title: "Vendor payment recorded",
+    title: "Supplier payment recorded",
     steps: [
-      ...(data.payment_status && data.payment_status !== "PAID" ? [{ label: "A balance is still due to this vendor", path: "/portal/purchases" }] : []),
+      ...(data.payment_status && data.payment_status !== "PAID" ? [{ label: "A balance is still due to this supplier", path: "/portal/purchases" }] : []),
       TALLY,
     ],
   })),
@@ -124,7 +124,7 @@ const SUCCESS_RULES: Rule[] = [
   route("POST", "/inventory/products/:id/confirm", productReady),
   route("POST", "/inventory/products/:id/merge", () => ({
     title: "Draft merged",
-    steps: [{ label: "Check the merged stock and vendor offers", path: "/portal/inventory" }],
+    steps: [{ label: "Check the merged stock and supplier offers", path: "/portal/inventory" }],
   })),
   route("DELETE", "/inventory/products/:id", () => ({
     title: "Product deleted",
@@ -155,7 +155,7 @@ function productReady(): WorkflowGuidance {
     title: "Product ready",
     steps: [
       { label: "Set the selling price and reorder level", path: "/portal/inventory" },
-      { label: "Add vendor offers so purchases can pick this item", path: "/portal/inventory" },
+      { label: "Add supplier offers so purchases can pick this item", path: "/portal/inventory" },
     ],
   };
 }
@@ -165,7 +165,7 @@ function partyReady(): WorkflowGuidance {
     title: "Contact saved",
     steps: [
       { label: "Create an invoice for this customer", path: "/portal/billing" },
-      { label: "Record a purchase from this vendor", path: "/portal/purchases" },
+      { label: "Record a purchase from this supplier", path: "/portal/purchases" },
     ],
   };
 }

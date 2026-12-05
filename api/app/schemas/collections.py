@@ -66,6 +66,23 @@ class ReceivablePaymentOut(BaseModel):
     created_at: datetime
 
 
+class TestGstCollectionOut(BaseModel):
+    id: UUID
+    transaction_id: UUID
+    account_name: str
+    amount: str
+    payment_date: date
+    payment_mode: str
+    reference: str | None = None
+    reversed_at: datetime | None = None
+    reversal_date: date | None = None
+
+
+class TestGstCollectionListResponse(BaseModel):
+    items: list[TestGstCollectionOut]
+    next_cursor: str | None = None
+
+
 class ReceivableStatusUpdate(BaseModel):
     status: str
     bad_debt_reason: str | None = None

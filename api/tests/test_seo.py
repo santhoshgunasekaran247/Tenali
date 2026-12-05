@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from contextlib import nullcontext
 from unittest.mock import patch
 from uuid import uuid4
 from xml.etree import ElementTree
@@ -24,6 +25,11 @@ def request(host="localhost"):
 
 
 class SeoTests(unittest.TestCase):
+    def setUp(self):
+        sessions = patch("app.services.seo.SessionLocal")
+        sessions.start()
+        self.addCleanup(sessions.stop)
+
     def test_html_escapes_catalogue_text_and_json_and_retains_application(self):
         malicious = '</script><img src=x onerror="bad()">'
         page = SeoPage(title=malicious, description='" & description', canonical="https://shop.test/",
@@ -43,12 +49,12 @@ class SeoTests(unittest.TestCase):
 
     def test_private_preview_and_unknown_pages_cannot_be_indexed(self):
         with patch("app.services.seo.context", return_value=(None, "https://tenali.test", "/")):
-            page = build_page(None, request(), "/?storefrontPreview=fixture")
+            page = build_page(request(), "/?storefrontPreview=fixture")
             self.assertFalse(page.indexable)
             self.assertEqual(page.canonical, "https://tenali.test/")
         for path, status in [("/portal/reports", 200), ("/login", 200), ("/cart", 200), ("/missing", 404)]:
             with self.subTest(path=path), patch("app.services.seo.context", return_value=(None, "https://tenali.test", path)):
-                page = build_page(None, request(), path)
+                page = build_page(request(), path)
                 self.assertFalse(page.indexable)
                 self.assertEqual(page.status, status)
                 self.assertIsNone(page.canonical)
@@ -58,10 +64,10 @@ class SeoTests(unittest.TestCase):
         data = {"company": company, "products": [], "categories": [], "brands": [],
                 "selected_brand": None, "selected_category": None}
         with patch("app.services.seo.context", return_value=("company", "https://shop.test", "/")), \
-                patch("app.services.seo.scope_catalog"), patch("app.services.seo.ensure_storefront_enabled"), \
+                patch("app.services.seo.scope_catalog", return_value=nullcontext(None)), patch("app.services.seo.ensure_storefront_enabled"), \
                 patch("app.services.seo.CatalogService") as service:
             service.return_value.list.return_value = data
-            page = build_page(None, request(), "/?storefrontPreview=")
+            page = build_page(request(), "/?storefrontPreview=")
         self.assertFalse(page.indexable)
 
     def test_product_metadata_uses_public_product_not_shop_title(self):
@@ -72,10 +78,10 @@ class SeoTests(unittest.TestCase):
         product = {"id": product_id, "name": "Steel bottle", "description": "A reusable bottle.",
                    "selling_price_display": "250.00", "image_url": image_path, "brand_name": "Maker"}
         with patch("app.services.seo.context", return_value=("company", "https://shop.test", "/products/" + product_id)), \
-                patch("app.services.seo.scope_catalog"), patch("app.services.seo.ensure_storefront_enabled"), \
+                patch("app.services.seo.scope_catalog", return_value=nullcontext(None)), patch("app.services.seo.ensure_storefront_enabled"), \
                 patch("app.services.seo.CatalogService") as service:
             service.return_value.product_detail.return_value = {"company": company, "product": product}
-            page = build_page(None, request(), "/products/" + product_id + "?variant=one")
+            page = build_page(request(), "/products/" + product_id + "?variant=one")
         self.assertEqual(page.title, "Steel bottle | Example")
         self.assertEqual(page.canonical, "https://shop.test/products/" + product_id)
         self.assertEqual(page.image, "https://shop.test" + image_path)
@@ -89,16 +95,16 @@ class SeoTests(unittest.TestCase):
         db.execute.return_value.scalar_one.return_value = 1001
         db.execute.return_value.scalars.return_value = ["last-product"]
         with patch("app.services.seo.context", return_value=("company", "https://shop.test", "/")), \
-                patch("app.services.seo.scope_catalog"), patch("app.services.seo.ensure_storefront_enabled"), \
+                patch("app.services.seo.scope_catalog", return_value=nullcontext(db)), patch("app.services.seo.ensure_storefront_enabled"), \
                 patch("app.services.seo.policies.published_list", return_value={"items": []}):
-            index = ElementTree.fromstring(sitemap(db, request(), "/sitemap.xml"))
+            index = ElementTree.fromstring(sitemap(request(), "/sitemap.xml"))
             self.assertTrue(index.tag.endswith("sitemapindex"))
             self.assertEqual(len(index), 2)
-            page = sitemap(db, request(), "/sitemap.xml?page=2")
+            page = sitemap(request(), "/sitemap.xml?page=2")
             self.assertIn("https://shop.test/products/last-product", page)
             for value in ["0", "-1", "abc", "999999999", "3"]:
                 with self.subTest(value=value), self.assertRaises(HTTPException):
-                    sitemap(db, request(), "/sitemap.xml?page=" + value)
+                    sitemap(request(), "/sitemap.xml?page=" + value)
 
     def test_social_images_reject_unsafe_urls(self):
         for value in ["javascript:alert(1)", "//untrusted.test/image.jpg", "https://user:pass@shop.test/a.jpg"]:
@@ -116,6 +122,7 @@ class SeoDatabaseTests(TenantDatabaseCase):
 
     def test_public_documents_enforce_tenants_visibility_domains_and_real_statuses(self):
         self.stack.enter_context(patch("app.api.routes.seo.SessionLocal", self.factory))
+        self.stack.enter_context(patch("app.services.seo.SessionLocal", self.factory))
         directory = self.stack.enter_context(tempfile.TemporaryDirectory())
         Path(directory, "index.html").write_text(TEMPLATE, encoding="utf-8")
         self.stack.enter_context(patch.dict(os.environ, {"TENALI_WEB_ROOT": directory}))

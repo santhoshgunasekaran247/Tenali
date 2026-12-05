@@ -25,6 +25,7 @@ class InvoiceLineCreate(BaseModel):
 
 class InvoiceCreate(BaseModel):
     idempotency_key: str | None = Field(default=None,min_length=8,max_length=120)
+    sales_gl_service_attestation: bool | None = None
     store_id: UUID | None = None
     # Online orders: the store whose stock is booked when it differs from the invoicing store's fulfilment store.
     stock_store_id: UUID | None = None
@@ -108,6 +109,8 @@ class InvoiceOut(BaseModel):
     document_data: dict | None = None
     cancelled_at: date | None = None
     cancellation_reason: str | None = None
+    sales_gl_voucher_id: UUID | None = None
+    test_sales_gst_voucher_id: UUID | None = None
 
 
 class InvoiceListResponse(BaseModel):

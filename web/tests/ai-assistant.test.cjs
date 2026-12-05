@@ -25,7 +25,7 @@ test("assistant history has compact accessible controls and an actionable empty 
 
 function loadUI(file, features = {}) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(src(file) + (file.endsWith("AIDrafts.tsx") ? "\nexport { Fields, DraftCard, WorkflowFields, actionLabel, waitingForPrerequisites, WorkflowDocumentDownload };" : ""), {
+  vm.runInNewContext(ts.transpileModule(src(file) + (file.endsWith("AIDrafts.tsx") ? "\nexport { Fields, DraftCard, WorkflowFields, actionLabel, waitingForPrerequisites, WorkflowDocumentDownload, Impact };" : ""), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, { exports, require: name =>
     name === "../features/ai" ? features : name === "../api" ? {} :
@@ -33,6 +33,17 @@ function loadUI(file, features = {}) {
     name === "./Notifications" ? {} : require(name) });
   return exports;
 }
+
+test("expense impact labels new and saved previews as money out, not an accounting debit", () => {
+  const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
+  const { Impact } = loadUI("components/AIDrafts.tsx");
+  for (const key of ["account_outflow", "account_debit"]) {
+    const html = renderToStaticMarkup(React.createElement(Impact, { value: { [key]: "500.00" } }));
+    assert.match(html, /Money out of account/);
+    assert.doesNotMatch(html, /account debit/i);
+    assert.match(html, /500\.00/);
+  }
+});
 
 test("vendor offer drafts and workflow forms show optional prices without expanding all fields", () => {
   const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
@@ -48,10 +59,38 @@ test("vendor offer drafts and workflow forms show optional prices without expand
     renderToStaticMarkup(React.createElement(DraftCard, { draft, action, writable: true, onRun() {} })),
     renderToStaticMarkup(React.createElement(WorkflowFields, { step, action, workflow: { version: 1 }, onRun() {} })),
   ]) {
-    assert.match(html, /Vendor MRP \(INR\)/);
+    assert.match(html, /Supplier MRP \(INR\)/);
     assert.match(html, /Buying price \(INR\)/);
     assert.doesNotMatch(html, /vendor reference/);
     assert.match(html, /Show all fields/);
+  }
+});
+
+test("older refund drafts can be re-reviewed before the new transfer confirmation", () => {
+  const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
+  const { DraftCard } = loadUI("components/AIDrafts.tsx", { draftDescription: () => "Refund" });
+  const action = { high_impact: true, execution_enabled: true, schema: { type: "object", properties: {} } };
+  const draft = { action_key: "refund_settle", payload: {}, status: "approved", version: 1,
+    high_impact: true, validation: { preview: {} } };
+  const html = renderToStaticMarkup(React.createElement(DraftCard, { draft, action, writable: true, onRun() {} }));
+  assert.match(html, /older draft needs a new review/);
+  assert.match(html, /Review &amp; check/);
+  assert.doesNotMatch(html, /Type  to save/);
+});
+
+test("purchase bundle exposes the optional vendor bill number for duplicate checks", () => {
+  const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
+  const { DraftCard, WorkflowFields } = loadUI("components/AIDrafts.tsx", { draftDescription: () => "Purchase" });
+  const action = { schema: { type: "object", properties: { bill_number: { type: "string" } } } };
+  const payload = {};
+  const draft = { action_key: "purchase_bundle_create", payload, status: "editing", version: 1 };
+  const step = { id: "purchase", action: "purchase_bundle_create", payload, labels: {}, issues: [], choices: [] };
+  for (const html of [
+    renderToStaticMarkup(React.createElement(DraftCard, { draft, action, writable: true, onRun() {} })),
+    renderToStaticMarkup(React.createElement(WorkflowFields, { step, action, workflow: { version: 1 }, onRun() {} })),
+  ]) {
+    assert.match(html, /Supplier bill number/);
+    assert.match(html, /aria-required="false"/);
   }
 });
 
@@ -68,7 +107,7 @@ test("product review retains vendor offer inputs outside the product business dr
     workflowValues: { preferred_vendor_id: "vendor-id", mrp: "1000", buying_price: "100" },
     referenceLabels: { preferred_vendor_id: { value: "vendor-id", label: "Copper Raja" } }, onRun() {},
   }));
-  assert.match(html, /Save the product first, then review and save its vendor offer/);
+  assert.match(html, /Save the product first, then review and save its supplier offer/);
   assert.match(html, /value="1000"/);
   assert.match(html, /value="100"/);
   assert.match(html, /value="Copper Raja"/);
@@ -173,7 +212,7 @@ test("sales retain their label and completed customer prerequisites no longer sh
   const { actionLabel, waitingForPrerequisites } = loadUI("components/AIDrafts.tsx");
   assert.equal(actionLabel("invoice_create"), "Sales billing");
   assert.equal(actionLabel("party_create", { party_type: "customer" }), "Customer");
-  assert.equal(actionLabel("party_create", { party_type: "vendor" }), "Vendor");
+  assert.equal(actionLabel("party_create", { party_type: "vendor" }), "Supplier");
   const parent = { bindings: { customer_party_id: { step_id: "customer" } } };
   assert.equal(waitingForPrerequisites(parent, [{ id: "customer", draft_status: "editing" }]), true);
   assert.equal(waitingForPrerequisites(parent, [{ id: "customer", draft_status: "executed" }]), false);

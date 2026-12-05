@@ -24,6 +24,9 @@ class Result:
     def mappings(self):
         return self
 
+    def scalar(self):
+        return None
+
     def all(self):
         return [{"id": UUID(int=value), "payment_date": date(2026, 1, 1),
                  "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}
@@ -36,7 +39,9 @@ class FakeDb:
     def __init__(self):
         self.calls = []
 
-    def execute(self, query, params):
+    def execute(self, query, params=None):
+        if "to_regclass" in str(query):
+            return Result()
         self.calls.append((str(query), dict(params)))
         return Result("select id\n                from purchases" in str(query))
 
@@ -45,6 +50,7 @@ class HistoryPagingTests(unittest.TestCase):
     def test_purchase_payment_pages_use_scope_and_stable_boundary(self):
         service = object.__new__(PurchasesService)
         service.db = FakeDb()
+        service.gst_review_enabled = False
         service._ensure_tables = lambda: None
         service._resolve_company_id = lambda _: "company"
         store = str(UUID(int=4))
@@ -62,6 +68,7 @@ class HistoryPagingTests(unittest.TestCase):
     def test_purchase_export_uses_filters_and_accessible_stores(self):
         service = object.__new__(PurchasesService)
         service.db = FakeDb()
+        service.gst_review_enabled = False
         service._ensure_tables = lambda: None
         service._resolve_company_id = lambda _: "company"
         store = str(UUID(int=4))
@@ -71,6 +78,19 @@ class HistoryPagingTests(unittest.TestCase):
         self.assertIn("p.store_id = any", sql)
         self.assertEqual((params["from_date"], params["to_date"]), (None, None))
         self.assertEqual((params["payment_status"], params["store_id"], params["permitted"]), ("UNPAID", store, [store]))
+
+    def test_purchase_export_route_passes_entered_gst_mode(self):
+        app = FastAPI()
+        app.include_router(purchases.router, prefix="/purchases")
+        app.dependency_overrides[get_db] = lambda: None
+        client = TestClient(app)
+        with patch.object(purchases, "PurchasesService") as service:
+            service.return_value.export_purchase_register_csv.return_value = "bill_number\r\n"
+            response = client.get("/purchases/reports/purchase-register/export",
+                                  params={"entered_gst_only": "true", "all_dates": "true"})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(service.return_value.export_purchase_register_csv.call_args.kwargs["entered_gst_only"])
+            self.assertTrue(service.return_value.export_purchase_register_csv.call_args.kwargs["all_dates"])
 
     def test_borrowing_range_applies_before_cursor(self):
         service = object.__new__(SettlementsService)

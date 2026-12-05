@@ -4,7 +4,7 @@ import { FloatingAlert } from "../components/Notifications";
 import { useDraftState } from "../features/drafts";
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Download } from "lucide-react";
+import { Download, Info } from "lucide-react";
 import { TaxLinesEditor, newTaxLine as newLine } from "../components/TaxLinesEditor";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { api } from "../api";
@@ -12,12 +12,21 @@ import { postingKey } from "../features/postingKey";
 import { calculateLineTotals } from "../features/taxTotals";
 import { StoreSelect, useStores } from "../features/stores";
 import { BillingCustomer } from "../components/BillingCustomer";
+import { TestGoodsInvoice } from "../components/TestGoodsInvoice";
 import { reissueInvoice } from "../features/invoiceReissue";
 import { CancelDocumentDialog } from "../components/CancelDocumentDialog";
 import { historyClient } from "../features/historyClient";
 import { indiaDateKey } from "../features/workflowDates";
+import { usePermission } from "../features/auth";
+import { ledgerRequest, ledgerSalesEnabled } from "../features/generalLedger";
+import { accountsForPaymentMode, accountsForStore, channelOf, PAYMENT_METHODS } from "../features/moneyAccounts";
 import type { InventoryProduct } from "../types";
 import type { Account, CompanySetup, HsnMaster, Invoice, InvoiceLineInput, InvoiceReconcileRun, Party, Quotation } from "../types";
+
+type LedgerSaleDefaults = {
+  defaults: { mapping_id: string; inventory_account_id: string; cogs_account_id: string } | null;
+  ledger_goods_active: boolean;
+};
 
 type InvoiceForm = {
   customer_party_id: string;
@@ -82,6 +91,7 @@ function HistoryRange({ label, value, onChange }: { label: string; value: Range;
 }
 
 export function BillingPage() {
+  const salesPermission = usePermission("sales");
   const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
   const [reconcilePageSize, setReconcilePageSize] = useState(10);
   const [parties, setParties] = useState<Party[]>([]);
@@ -126,6 +136,16 @@ export function BillingPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const storeContext = useStores();
+  const storeAccounts = accountsForStore(accounts, storeContext.selectedId);
+  const paymentCandidates = accountsForPaymentMode(storeAccounts, form.payment_mode);
+  const selectedPaymentAccount = paymentCandidates.find(account => account.id === form.account_id) || null;
+  const choosePaymentMethod = (mode: string) => setForm(prev => {
+    if (!mode) return { ...prev, payment_mode: "", account_id: "", amount_received: "0" };
+    const account = accountsForPaymentMode(storeAccounts, mode)[0];
+    const amount = Number(prev.amount_received) > 0 ? prev.amount_received : total > 0 ? total.toFixed(2) : prev.amount_received;
+    return { ...prev, payment_mode: mode, account_id: account?.id || "", amount_received: amount };
+  });
+  const [saleDefaults, setSaleDefaults] = useState<LedgerSaleDefaults | null>(null);
   const [storeFilter, setStoreFilter] = useState("");
   const { subtotal, gstTotal, total } = calculateLineTotals(company?.gst_registered === false ? lines.map(line => ({ ...line, gst_rate: 0 })) : lines, true);
   const invoiceDates = rangeDates(invoiceRange);
@@ -174,6 +194,11 @@ export function BillingPage() {
         .catch(failure => report("Inventory", failure)),
       api.company().then(result => { if (active) setCompany(result); })
         .catch(failure => report("Company", failure)),
+      ledgerSalesEnabled()
+        ? ledgerRequest<LedgerSaleDefaults>("/product-sales/defaults")
+          .then(result => { if (active) setSaleDefaults(result); })
+          .catch(() => { if (active) setSaleDefaults(null); })
+        : Promise.resolve(),
     ]).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [refreshVersion]);
@@ -247,12 +272,26 @@ export function BillingPage() {
       } else {
         if (amountReceived < 0) throw new Error("Amount received cannot be negative.");
         if (amountReceived > total) throw new Error("Amount received cannot exceed total.");
-        if (amountReceived > 0 && !form.payment_mode) throw new Error("Payment mode is required when amount received is entered.");
-        if (amountReceived > 0 && !form.account_id) throw new Error("Select account where amount was received.");
-        await api.createInvoice({ ...common, invoice_date: form.invoice_date || undefined, subtotal, gst_total: gstTotal, total,
+        if (amountReceived > 0 && !form.payment_mode) throw new Error("Choose how the customer paid: cash, UPI, card or bank transfer.");
+        if (amountReceived > 0 && !form.account_id) throw new Error("This store has no account for that payment method yet. Ask an administrator to add one in Stores & Warehouses.");
+        if (form.payment_mode && amountReceived <= 0) throw new Error("Enter the amount received, or choose 'Not paid yet'.");
+        const invoice = { ...common, invoice_date: form.invoice_date || undefined, subtotal, gst_total: gstTotal, total,
           payment_mode: form.payment_mode || undefined, account_id: form.account_id || undefined,
           due_date: form.due_date || undefined, reminder_date: form.reminder_date || undefined,
-          amount_received: amountReceived, auto_create_receivable: form.auto_create_receivable });
+          amount_received: amountReceived, auto_create_receivable: form.auto_create_receivable };
+        if (saleDefaults?.ledger_goods_active) {
+          if (!saleDefaults.defaults) {
+            throw new Error("The books are not ready for product sales yet. Ask the accountant to finish Accounting → Setup (sales defaults).");
+          }
+          const { mapping_id, inventory_account_id, cogs_account_id } = saleDefaults.defaults;
+          await ledgerRequest<unknown>("/product-sales", {
+            method: "POST",
+            body: JSON.stringify({ invoice, mapping_id, inventory_account_id, cogs_account_id,
+              confirmation: "POST SALE AND ISSUE GOODS" }),
+          });
+        } else {
+          await api.createInvoice(invoice);
+        }
       }
 
       setForm(EMPTY_FORM);
@@ -260,7 +299,7 @@ export function BillingPage() {
       setLines([newLine()]);
       setSameShipping(true);
       setMessage(documentKind === "quotation" ? "Quotation saved. No stock, receivable or payment was posted; its PDF is available below." :
-        "Invoice posted. PDF is available in the invoice list.");
+          "Invoice posted. PDF is available in the invoice list.");
       setRefreshVersion(previous => previous + 1);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : `Unable to create ${documentKind}.`);
@@ -331,11 +370,15 @@ export function BillingPage() {
       <section className="ops-hero">
         <PortalHomeLink />
         <p className="eyebrow">Operations</p>
-        <h1>Billing</h1>
+        <h1>Sales &amp; Quotations</h1>
         <p>
-          Create quotations without posting stock or payments, or post sales invoices with receivables.
+          Make a bill for a customer, or a quotation (price estimate) that does not change stock or money. Anything unpaid is added to
+          customers who owe you.
         </p>
       </section>
+
+      <TestGoodsInvoice customers={parties} products={inventory} stores={storeContext.stores}
+        supplyStates={SUPPLY_STATES} onInvoiceChange={() => setRefreshVersion(previous => previous + 1)} />
 
       <section className="ops-grid billing-layout">
         <article className="ops-card billing-create-card">
@@ -359,14 +402,23 @@ export function BillingPage() {
             <p className="ops-copy-note" role="status">This business is not GST-registered: invoices are issued as Bills of Supply with no GST.</p>
           ) : null}
 
-          <form className="ops-form" onSubmit={submit}>
+          {!salesPermission.create ? <p className="ops-copy-note" role="status">Your role can look at invoices but cannot create new ones.</p> : null}
+          <form className="ops-form" onSubmit={submit} hidden={!salesPermission.create}>
+            <StoreSelect value={storeContext.selectedId} stores={storeContext.stockStores} label="Step 1 · Which store is selling?"
+              onChange={id => { storeContext.setSelectedId(id); setForm(prev => ({ ...prev, account_id: accountsForPaymentMode(accountsForStore(accounts, id), prev.payment_mode)[0]?.id || "" })); }} />
+            <p className="ops-copy-note">The payment goes into this store's own cash drawer, UPI or card machine automatically (or a company account if the store has none).</p>
             <label>Document type
               <select value={documentKind} disabled={saving} onChange={event => setDocumentKind(event.target.value as "invoice" | "quotation")}>
                 <option value="invoice">Sales invoice</option><option value="quotation">Quotation</option>
               </select>
             </label>
             {documentKind === "quotation" ? <p className="ops-copy-note">A quotation is an offer, not a tax invoice. It does not change stock, accounts or receivables.</p> : null}
-            <StoreSelect value={storeContext.selectedId} onChange={storeContext.setSelectedId} stores={storeContext.stockStores} label="Billing store" />
+            {documentKind === "invoice" && saleDefaults?.ledger_goods_active ? (
+              <p className="ops-copy-note">Every invoice here — goods or services — goes into the books automatically: the sale, the GST and, for goods, the stock that left the shop.</p>
+            ) : null}
+            {documentKind === "invoice" && saleDefaults && !saleDefaults.ledger_goods_active && company?.gst_registered ? (
+              <p className="ops-copy-note">GST is worked out and printed on this bill automatically. To have every bill also go into the accounts books, finish the first-day setup (Company Setup → First-day setup).</p>
+            ) : null}
             <BillingCustomer parties={parties} value={form.customer_party_id} disabled={saving}
                 onChange={(id) =>
                   setForm((prev) => {
@@ -424,43 +476,54 @@ export function BillingPage() {
             </>}
             <TaxLinesEditor lines={lines} masters={hsnMasters} products={inventory} onChange={setLines} disabled={saving} pricesIncludeGst gstRegistered={company?.gst_registered !== false} />
 
-            {documentKind === "invoice" && <><label>
-              Amount Received Now
-              <input
-                type="number"
-                step="0.01"
-                value={form.amount_received}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, amount_received: event.target.value }))
-                }
-              />
-            </label>
-
-            <label>
-              Payment Mode
-              <input
-                required={Number(form.amount_received) > 0}
-                value={form.payment_mode}
-                onChange={(event) => setForm((prev) => ({ ...prev, payment_mode: event.target.value }))}
-                placeholder="cash / bank / upi"
-              />
-            </label>
-
-            <label>
-              Received In Account
-              <select
-                required={Number(form.amount_received) > 0}
-                value={form.account_id}
-                onChange={(event) => setForm((prev) => ({ ...prev, account_id: event.target.value }))}
-              >
-                <option value="">No account posting</option>
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.nickname}
-                  </option>
+            {documentKind === "invoice" && <><fieldset className="ops-choice-group" disabled={saving}>
+              <legend>How did the customer pay?</legend>
+              <div className="ops-choice-row" role="radiogroup" aria-label="How did the customer pay?">
+                {PAYMENT_METHODS.map(method => (
+                  <label key={method.mode || "none"} className={`ops-choice${(form.payment_mode || "") === method.mode ? " is-selected" : ""}`}>
+                    <input type="radio" name="payment_method" value={method.mode}
+                      checked={(form.payment_mode || "") === method.mode}
+                      onChange={() => choosePaymentMethod(method.mode)} />
+                    {method.label}
+                  </label>
                 ))}
-              </select>
-            </label>
+              </div>
+            </fieldset>
+
+            {form.payment_mode ? <>
+              {paymentCandidates.length > 1 ? <label>
+                Which {PAYMENT_METHODS.find(method => method.mode === form.payment_mode)?.label.toLowerCase()} account?
+                <select value={form.account_id} onChange={event => setForm(prev => ({ ...prev, account_id: event.target.value }))}>
+                  {paymentCandidates.map(account => (
+                    <option key={account.id} value={account.id}>
+                      {account.nickname}{account.store_id ? "" : " · company"}
+                    </option>
+                  ))}
+                </select>
+              </label> : null}
+              {selectedPaymentAccount ? <p className="ops-copy-note" role="status">
+                Money goes to: <strong>{selectedPaymentAccount.nickname}</strong>{selectedPaymentAccount.store_id ? "" : " (company account)"}. {
+                channelOf(selectedPaymentAccount) === "card"
+                  ? "The sale is recorded now. The money is kept as 'card payments to be received' until the bank pays it out; the accounts team then records that payout in Accounting → Card & Online Payment Settlements."
+                  : channelOf(selectedPaymentAccount) === "bank"
+                    ? "The money is counted in this bank account today."
+                    : "Settled immediately: the money is counted in this account today."}</p>
+                : <p className="ops-error" role="alert">This store has no {PAYMENT_METHODS.find(method => method.mode === form.payment_mode)?.label.toLowerCase()} account yet. Ask an administrator to add one in Stores & Warehouses or Bank Accounts Setup.</p>}
+              <label>
+                Amount received now
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.amount_received}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, amount_received: event.target.value }))
+                  }
+                />
+              </label>
+              {Number(form.amount_received) > 0 && Number(form.amount_received) < total ? <p className="ops-copy-note">
+                Part payment: the remaining {(total - Number(form.amount_received)).toFixed(2)} is kept as money the customer still owes.</p> : null}
+            </> : <p className="ops-copy-note">Nothing is paid now. The full bill is kept as money the customer owes (Customer Collections).</p>}
 
             <label>
               Due Date
@@ -508,7 +571,7 @@ export function BillingPage() {
                   setForm((prev) => ({ ...prev, auto_create_receivable: event.target.checked }))
                 }
               />
-              Auto-create receivable for unpaid balance
+              Add the unpaid amount to customers who owe us
             </label>}
 
             <button className="btn" type="submit" disabled={saving || loading || !!referenceErrors.length || !!storeContext.error || !storeContext.selected || (company?.gst_registered !== false && !hsnMasters.length)}>
@@ -557,7 +620,7 @@ export function BillingPage() {
               <option value="BAD_DEBT">BAD_DEBT</option>
             </select>
             <button className="btn" type="button" onClick={() => void reconcileInvoices()} disabled={reconciling}>
-              {reconciling ? "Reconciling..." : "Reconcile Now"}
+              {reconciling ? "Rechecking..." : "Recheck payment status"}
             </button>
             <button className="btn" type="button" onClick={() => setRefreshVersion(previous => previous + 1)}>
               Refresh
@@ -612,9 +675,14 @@ export function BillingPage() {
                           onClick={() => void exportInvoice(item)}>
                           <Download size={16} aria-hidden="true" /> {pdfBusy === item.id ? "Generating..." : "PDF"}
                         </button>
-                        {item.status!=='CANCELLED'?<button type="button" className="ops-link-btn"
-                          title={item.amount_received>0?"Cancel this invoice; its receipts become pending refunds":"Cancel this unpaid invoice"}
-                          onClick={()=>setCancelTarget(item)}>Cancel Invoice</button>:null}
+                        {item.status!=='CANCELLED' && salesPermission.delete ? (item.amount_received > 0 && (item.test_sales_gst_voucher_id || item.sales_gl_voucher_id)
+                          ? <span className="billing-cancel-hint" tabIndex={0}
+                            title="To cancel, first refund each payment received against this invoice (the refund must already be paid out), and record it in Accounts."
+                            aria-label="Cannot cancel yet: refund each payment received first, then record it in Accounts.">
+                            <Info size={14} aria-hidden="true" />Can't cancel</span>
+                          : <button type="button" className="ops-link-btn"
+                            title={item.amount_received>0?"Cancel this invoice; its receipts become pending refunds":"Cancel this unpaid invoice"}
+                            onClick={()=>setCancelTarget(item)}>Cancel Invoice</button>) : null}
                         {item.status==='CANCELLED'&&item.document_data?<button type="button" className="ops-link-btn" title="Start a new invoice with the same customer and items" onClick={()=>{
                           const draft=reissueInvoice(item);
                           setForm({...EMPTY_FORM,...draft.form});setLines(draft.lines.length?draft.lines:[newLine()]);setSameShipping(draft.sameShipping);setRequestKey(postingKey());
@@ -638,13 +706,14 @@ export function BillingPage() {
           </div>
           <CursorPagination size={invoicePageSize} page={invoicePage} hasNext={!!invoiceNext} busy={invoiceLoading} onSize={size => { setInvoicePageSize(size); setInvoiceCursors([null]); setInvoicePage(0); }} onPrevious={() => setInvoicePage(page => page - 1)} onNext={() => { if (invoiceNext) { setInvoiceCursors(previous => [...previous.slice(0, invoicePage + 1), invoiceNext]); setInvoicePage(page => page + 1); } }} />
           {cancelTarget ? <CancelDocumentDialog kind="invoice" id={cancelTarget.id} number={cancelTarget.invoice_number} paid={Number(cancelTarget.amount_received || 0)}
+            ledgerLinked={Boolean(cancelTarget.test_sales_gst_voucher_id || cancelTarget.sales_gl_voucher_id)}
             onClose={() => setCancelTarget(null)}
-            onDone={result => { const refunds = result.refunds?.length || 0; setMessage(`${cancelTarget.invoice_number} was cancelled. Its PDF now shows CANCELLED${refunds ? `; ${refunds} refund(s) are pending in Settlements ? Refunds` : ""}. Use Reissue for a corrected invoice.`); setCancelTarget(null); setRefreshVersion(previous => previous + 1); }} /> : null}
+            onDone={result => { const refunds = result.refunds?.length || 0; setMessage(`${cancelTarget.invoice_number} was cancelled. Its PDF now shows CANCELLED${refunds ? `; ${refunds} refund(s) are pending in Settlements → Refunds` : ""}. Use Reissue for a corrected invoice.`); setCancelTarget(null); setRefreshVersion(previous => previous + 1); }} /> : null}
         </article>
 
         <article className="ops-card ops-list-card billing-audit-card" aria-labelledby="billing-audit-heading">
           <div className="ops-card-head">
-            <h2 id="billing-audit-heading">Reconcile Audit</h2>
+            <h2 id="billing-audit-heading">Payment status checks</h2>
             <span className="catalog-count">{reconcileTotal} runs</span>
           </div>
 

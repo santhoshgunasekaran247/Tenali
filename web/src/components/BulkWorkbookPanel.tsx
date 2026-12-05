@@ -5,13 +5,14 @@ import { api, type BulkJob, type BulkKind } from "../api";
 
 type Master = { id: string; name: string; is_active: boolean };
 const RECORD_TYPES: { kind: BulkKind; label: string; help: string }[] = [
-  { kind: "products", label: "Products", help: "Parents and child variants, pricing, categories, HSN and vendor offers." },
-  { kind: "variants", label: "Variants", help: "Child sizes, colours, images and vendor offers for existing products." },
+  { kind: "products", label: "Products", help: "Parents and child variants, pricing, categories, HSN and supplier offers." },
+  { kind: "variants", label: "Variants", help: "Child sizes, colours, images and supplier offers for existing products." },
   { kind: "hsn", label: "HSN / GST", help: "Tax codes, descriptions and GST rates." },
-  { kind: "parties", label: "Contacts", help: "Customers, vendors and other business contacts." },
+  { kind: "parties", label: "Contacts", help: "Customers, suppliers and other business contacts." },
   { kind: "brands", label: "Brands", help: "Brand names, descriptions and logo URLs or files." },
   { kind: "categories", label: "Categories", help: "Category names, descriptions and image URLs or files." },
   { kind: "images", label: "Images", help: "Photos for existing products, brands and categories." },
+  { kind: "purchases", label: "Purchase bills", help: "Supplier bills, one row per item. Stock, GST and what you owe the supplier are recorded." },
 ];
 
 function save(blob: Blob, name: string) {
@@ -23,8 +24,8 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function BulkWorkbookPanel({ selectedProducts }: { selectedProducts: string[] }) {
-  const [kind, setKind] = useState<BulkKind>("products");
+export function BulkWorkbookPanel({ selectedProducts, initialKind = "products" }: { selectedProducts: string[]; initialKind?: BulkKind }) {
+  const [kind, setKind] = useState<BulkKind>(initialKind);
   const [masters, setMasters] = useState<Master[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [manualIds, setManualIds] = useState("");
@@ -139,18 +140,22 @@ export function BulkWorkbookPanel({ selectedProducts }: { selectedProducts: stri
         <button type="button" className="btn" disabled={busy} onClick={() => void run("template")}><Download size={16} aria-hidden="true" /> Download {RECORD_TYPES.find(item => item.kind === kind)?.label.toLowerCase()} template</button>
         <ul className="bulk-tips">
           <li>Fill in the <strong>Data</strong> sheet. The README explains every step and includes an example.</li>
-          <li>Leave <strong>id</strong> blank for new records; keep exported IDs to update.</li>
+          {kind === "purchases" ? null : <li>Leave <strong>id</strong> blank for new records; keep exported IDs to update.</li>}
+          {kind === "purchases" ? <li>One row per item. Rows with the same <strong>supplier</strong>, <strong>bill_number</strong> and <strong>purchase_date</strong> make one bill; a row with those three blank continues the bill above.</li> : null}
+          {kind === "purchases" ? <li>Pick an existing product, or type a new product name with its <strong>hsn_code</strong>. GST follows the HSN rate and is split into CGST + SGST (same state) or IGST (other state) automatically.</li> : null}
+          {kind === "purchases" ? <li>Leave <strong>amount_paid</strong> at 0 if still owed. If paid, choose <strong>paid_from</strong>: a cash or bank account. Dates can be in the past, back to the day your books started.</li> : null}
           {kind === "products" ? <li>Select an existing HSN to fill its description and GST rate; select a brand to fill its description. For new entries, replace those cells with your own values.</li> : null}
+          {kind === "products" ? <li><strong>labels</strong> can hold any label (for example <strong>Best seller|Specials</strong>); each label can be a home-page section. Set <strong>inventory_purpose</strong> to <strong>own_use</strong> for things the business keeps for itself.</li> : null}
           {kind === "products" ? <li>Use English background colours such as <strong>white</strong> or <strong>light blue</strong>. Brand and primary-category photos can use their own image URL or file columns.</li> : null}
-          {kind === "products" ? <li>For variants, use <strong>record_type = child</strong> and set <strong>parent_sku</strong> or <strong>parent_product_id</strong>. Put the parent first. Vendor offer columns hold buying price, MRP and supplier availability, separately from your selling price.</li> : null}
+          {kind === "products" ? <li>For variants, use <strong>record_type = child</strong> and set <strong>parent_sku</strong> or <strong>parent_product_id</strong>. Put the parent first. Supplier offer columns hold buying price, MRP and supplier availability, separately from your selling price.</li> : null}
           {kind === "products" || kind === "variants" ? <li>Purple text and lavender cells identify AI-generated content. Check these values before uploading; see the workbook README.</li> : null}
           {kind === "variants" ? <li>Use an existing product ID for each variant. Keep the variant ID when updating.</li> : null}
           {kind === "hsn" ? <li>Use 4, 6 or 8 digit codes. Enter a description and a GST rate between 0 and 100.</li> : null}
           {kind === "parties" ? <li>New contacts need a legal name and party type. Format phone numbers as text.</li> : null}
           {kind === "images" ? <li>Enter the existing record ID and choose product, brand or category. Use one image source per row.</li> : null}
-          <li>Up to <strong>2,000 rows</strong> per upload. Blank update cells keep existing values; <strong>&lt;clear&gt;</strong> clears optional fields.</li>
+          <li>Up to <strong>2,000 rows</strong> per upload.{kind === "purchases" ? null : <> Blank update cells keep existing values; <strong>&lt;clear&gt;</strong> clears optional fields.</>}</li>
         </ul>
-        {kind !== "images" ? <details className="bulk-export">
+        {kind !== "images" && kind !== "purchases" ? <details className="bulk-export">
           <summary>Export existing records to edit</summary>
           {kind === "products" && selectedProducts.length ? <p>{selectedProducts.length} products selected from inventory.</p> : null}
           {kind === "products" ? <p><Link to="/portal/inventory">Select products in inventory</Link> and open Bulk Excel, or paste IDs below.</p> : null}
@@ -180,7 +185,8 @@ export function BulkWorkbookPanel({ selectedProducts }: { selectedProducts: stri
           <p>Recommended: products <strong>1000 x 1000 px</strong>, brand logos <strong>600 x 600 px</strong>, categories <strong>800 x 800 px</strong>. Square PNG, JPEG or WebP; up to 1 MiB per photo and 8 MiB total. Images fit without stretching.</p>
         </div> : null}
         <button type="button" className="btn bulk-upload-button" disabled={busy || !file} onClick={() => void run("import")}><UploadCloud size={17} aria-hidden="true" />{busy ? "Processing..." : "Upload & process"}</button>
-        <p className="bulk-muted">Rows save independently. A failed row will not undo successful rows.</p>
+        <p className="bulk-muted">{kind === "purchases" ? "Each bill saves as a whole. A failed bill will not undo bills already saved."
+          : "Rows save independently. A failed row will not undo successful rows."}</p>
       </section>
     </div>
     <section className="bulk-card bulk-history" aria-labelledby="bulk-history-title">

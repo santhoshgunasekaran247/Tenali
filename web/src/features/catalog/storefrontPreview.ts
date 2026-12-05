@@ -78,7 +78,7 @@ const samples: Record<StorefrontTemplate, readonly SampleProduct[]> = {
 
 export function storefrontPreviewSections(
   sections: StorefrontSection[], preview: CatalogStorefrontPreviewResponse, template: StorefrontTemplate,
-  useSamples = false,
+  useSamples = false, labelProducts: Record<string, string[]> = {},
 ): StorefrontSection[] {
   const products = new Map(preview.catalog_products.map(product => [product.id, product]));
   const categories = new Map(preview.categories.map(category => [category.id, category]));
@@ -99,11 +99,17 @@ export function storefrontPreviewSections(
     const selectedProducts = (section.product_ids || []).map(id => products.get(id))
       .filter((item): item is CatalogProduct => !!item);
     const offset = section.section_type === "products" ? (productShelf++ % 2) * 4 : 0;
+    const labelCode = section.section_type === "products" && typeof section.configuration.source_label === "string"
+      ? section.configuration.source_label : "";
+    const labelIds = new Set(labelCode ? labelProducts[labelCode] || [] : []);
     return {
       ...section,
       products: section.section_type === "products" && section.is_enabled && useSamples
         ? sampleProducts.slice(offset, offset + 4)
-        : prioritizedItems(selectedProducts, preview.catalog_products, section.configuration.selected_only === true),
+        : labelCode
+          ? prioritizedItems(selectedProducts.filter(item => labelIds.has(item.id)),
+            preview.catalog_products.filter(item => labelIds.has(item.id)))
+          : prioritizedItems(selectedProducts, preview.catalog_products, section.configuration.selected_only === true),
       categories: prioritizedItems((section.category_ids || []).map(id => categories.get(id)).filter((item): item is NonNullable<typeof item> => !!item),
         preview.categories, section.configuration.selected_only === true),
       brands: prioritizedItems((section.brand_ids || []).map(id => brands.get(id)).filter((item): item is NonNullable<typeof item> => !!item),

@@ -13,19 +13,20 @@ type FieldSchema = { type?: string; title?: string; format?: string; enum?: unkn
 type ReferenceRenderer = (path: string, title: string, value: unknown, label: string | null, required: boolean) => React.ReactNode;
 const friendly = (value: string) => value.replace(/_/g, " ");
 const fieldLabel = (key: string) => ({
-  vendor_name: "Vendor name", create_vendor_if_missing: "Create vendor if not found", product_name: "Product name",
+  vendor_name: "Supplier name", create_vendor_if_missing: "Create supplier if not found", product_name: "Product name",
   quantity: "Quantity", rate: "Rate per unit", hsn: "HSN / SAC", gst_rate: "GST rate",
   price_includes_gst: "Unit rate includes GST", selling_price: "Selling price per unit",
-  store_name: "Receiving store", purchase_date: "Purchase date", payment_mode: "Payment mode",
-  account_name: "Payment account", fully_paid: "Fully paid now", received_now: "Goods received now",
-  vendor_party_id: "Vendor", customer_party_id: "Customer", related_party_id: "Related party",
-  vendor_id: "Vendor", preferred_vendor_id: "Preferred vendor", mrp: "Vendor MRP (INR)", buying_price: "Buying price (INR)",
+  store_name: "Receiving store", purchase_date: "Purchase date", bill_number: "Supplier bill number", payment_mode: "Payment mode",
+  account_name: "Payment account", account_outflow: "Money out of account",
+  account_debit: "Money out of account", fully_paid: "Fully paid now", received_now: "Goods received now",
+  vendor_party_id: "Supplier", customer_party_id: "Customer", related_party_id: "Related party",
+  vendor_id: "Supplier", preferred_vendor_id: "Preferred supplier", mrp: "Supplier MRP (INR)", buying_price: "Buying price (INR)",
 } as Record<string, string>)[key] || friendly(key.replace(/_id$/, ""));
 const actionLabel = (key: string, payload: Record<string, unknown> = {}) => (
   key === "party_create" || key === "party_update" ? ({
-    customer: "Customer", vendor: "Vendor", customer_vendor: "Customer & vendor",
+    customer: "Customer", vendor: "Supplier", customer_vendor: "Customer & supplier",
   } as Record<string, string>)[String(payload.party_type)] : null) || ({ purchase_create: "Purchase", invoice_create: "Sales billing",
-  purchase_bundle_create: "Purchase · Vendor · Product · Stock", party_create: "Vendor or customer",
+  purchase_bundle_create: "Purchase · Supplier · Product · Stock", party_create: "Supplier or customer",
   product_create: "Product", quotation_create: "Quotation", stock_adjust: "Stock adjustment" } as Record<string, string>)[key] || friendly(key);
 const statusLabel = (status: ActionDraft["status"]) => ({ editing: "Needs review", validated: "Ready to save",
   approved: "Ready to save", executed: "Saved" })[status];
@@ -128,7 +129,7 @@ function Impact({ value }: { value: unknown }) {
   if (Array.isArray(value)) return value.length ? <ol className="ai-impact-list">{value.map((item, index) =>
     <li key={index}><Impact value={item} /></li>)}</ol> : <span>None</span>;
   if (typeof value === "object") return <dl className="ai-impact">{Object.entries(object(value)).map(([key, item]) =>
-    <div key={key}><dt>{friendly(key)}</dt><dd><Impact value={item} /></dd></div>)}</dl>;
+    <div key={key}><dt>{key === "account_debit" || key === "account_outflow" ? fieldLabel(key) : friendly(key)}</dt><dd><Impact value={item} /></dd></div>)}</dl>;
   if (typeof value === "string" && isDocumentImage(value)) return <DocumentImage className="ai-impact-image" source={value} alt="Image from the document" />;
   return <span>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</span>;
 }
@@ -199,6 +200,8 @@ function DraftCard({ draft, action, writable, busy, duplicate, workflowStep = fa
   const [outcome, setOutcome] = useState<AIExecution | null>(null);
   useEffect(() => { setEditing(original); setError(""); setConfirmation(""); setOutcome(null); }, [original, draft.version]);
   const dirty = editing !== original, readonly = busy || !writable || draft.status === "executed";
+  const needsConfirmationReview = Boolean(action?.high_impact && draft.validation &&
+    (draft.status === "validated" || draft.status === "approved") && !draft.validation.preview?.confirm_text);
   const save = async () => {
     try {
       const payload: unknown = JSON.parse(editing);
@@ -223,8 +226,8 @@ function DraftCard({ draft, action, writable, busy, duplicate, workflowStep = fa
       {draft.high_impact ? <span className="ai-draft-duplicate">High impact</span> : null}
       {duplicate ? <span className="ai-draft-duplicate">Possible duplicate</span> : null}</span></span></summary>
     {duplicate ? <p role="status">Another draft may describe the same operation. Review both before submitting to avoid a duplicate.</p> : null}
-    {draft.action_key === "purchase_bundle_create" ? <p className="ai-draft-note">Vendor → product → purchase → payment and stock receipt are reviewed and submitted together. The new product remains a draft until confirmed for sale.</p> : null}
-    {vendorOfferPending ? <p className="ai-draft-note">Save the product first, then review and save its vendor offer. The active offer sets the preferred vendor. Product creation does not record a purchase or add stock.</p> : null}
+    {draft.action_key === "purchase_bundle_create" ? <p className="ai-draft-note">Supplier → product → purchase → payment and stock receipt are reviewed and submitted together. The new product remains a draft until confirmed for sale. Enter the supplier bill number to enable duplicate checking.</p> : null}
+    {vendorOfferPending ? <p className="ai-draft-note">Save the product first, then review and save its supplier offer. The active offer sets the preferred supplier. Product creation does not record a purchase or add stock.</p> : null}
     {draft.high_impact ? <p className="ai-message-status">High impact: review all dependencies, refunds and stock effects.</p> : null}
     <details className="ai-entry-details" open={draft.status === "editing" || dirty || undefined}>
     <summary>{draft.status === "editing" ? "Entry details" : "View or edit entry details"}</summary>
@@ -233,7 +236,8 @@ function DraftCard({ draft, action, writable, busy, duplicate, workflowStep = fa
       root={workflowStep && action.workflow_schema ? action.workflow_schema : action.schema} disabled={readonly} showAll={showAll}
       labels={referenceLabels}
       visibleFields={draft.action_key === "offer_create" || draft.action_key === "offer_update" ? ["mrp", "buying_price", "is_active"] :
-        draft.action_key === "product_create" ? ["mrp", "buying_price", "preferred_vendor_id"] : requiredFields}
+        draft.action_key === "product_create" ? ["mrp", "buying_price", "preferred_vendor_id"] :
+        draft.action_key === "purchase_bundle_create" ? [...requiredFields, "bill_number"] : requiredFields}
       requiredFields={[...requiredFields, ...(draft.action_key === "purchase_create" ? ["store_id", "purchase_date", "received_now", "lines"] :
         draft.action_key === "purchase_bundle_create" ? ["vendor_name", "create_vendor_if_missing", "product_name", "quantity", "rate", "hsn", "store_name", "purchase_date", "price_includes_gst", "fully_paid", "received_now", ...(values?.fully_paid === true ? ["payment_mode", "account_name"] : [])] :
         draft.action_key === "invoice_create" ? ["store_id", "invoice_date", "lines"] : [])]}
@@ -246,13 +250,14 @@ function DraftCard({ draft, action, writable, busy, duplicate, workflowStep = fa
     </details>
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}
     {draft.validation && !dirty && draft.status !== "executed" ? <ReviewPreview draft={draft} labels={referenceLabels} /> : null}
-    {action?.high_impact && (draft.status === "validated" || draft.status === "approved") ? <label>Type {String(draft.validation?.preview?.confirm_text || "")} to save
+    {needsConfirmationReview ? <p role="status">This older draft needs a new review before confirmation.</p> : null}
+    {action?.high_impact && !needsConfirmationReview && (draft.status === "validated" || draft.status === "approved") ? <label>Type {String(draft.validation?.preview?.confirm_text || "")} to save
       <input value={confirmation} disabled={readonly} onChange={event => setConfirmation(event.target.value)} /></label> : null}
     <div className="shop-actions ai-step-actions">
       {dirty ? <button className="ai-primary-button" disabled={readonly} onClick={() => void save()}>Save changes for review</button> : null}
-      {!dirty && draft.status === "editing" ? <button className="ai-primary-button" disabled={readonly || dirty} onClick={() => void onRun(() => ai.validateDraft(draft))}>Review & check</button> : null}
+      {!dirty && (draft.status === "editing" || needsConfirmationReview) ? <button className="ai-primary-button" disabled={readonly || dirty} onClick={() => void onRun(() => ai.validateDraft(draft))}>Review & check</button> : null}
       {!dirty && (draft.status === "validated" || draft.status === "approved") ? <button className="ai-primary-button" disabled={readonly || dirty || !action?.execution_enabled ||
-        (action.high_impact && confirmation !== draft.validation?.preview?.confirm_text)} onClick={() => void execute()}>
+        needsConfirmationReview || (action.high_impact && confirmation !== draft.validation?.preview?.confirm_text)} onClick={() => void execute()}>
           {draft.action_key === "report_export" || draft.action_key === "gst_reconcile" ? "Generate private report" : "Confirm & save"}</button> : null}
       {draft.status === "approved" || draft.status === "executed" ? <button disabled={busy} onClick={() => void onRun(async () => setOutcome((await ai.execution(draft)).execution))}>Check saved outcome</button> : null}
       {!workflowStep ? <button className="ai-icon-button" title="Discard draft" aria-label="Discard draft" disabled={readonly} onClick={() => {
@@ -318,7 +323,8 @@ function WorkflowFields({ workflow, step, action, disabled, onRun }: {
     .filter(issue => issue.message.startsWith("Required:") || issue.message === "Field required").map(issue => issue.field)])];
   const visible = [...new Set([...required, ...step.issues.map(issue => issue.field),
     ...(["offer_create", "offer_update", "product_create"].includes(step.action) ? ["mrp", "buying_price"] : []),
-    ...(step.action === "product_create" ? ["preferred_vendor_id"] : [])])];
+    ...(step.action === "product_create" ? ["preferred_vendor_id"] : []),
+    ...(step.action === "purchase_bundle_create" ? ["bill_number"] : [])])];
   const choose = (path: string, value: string, query?: string) => {
     try {
       const next = path === "target" ? values : changePath(values, path, value);

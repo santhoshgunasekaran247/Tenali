@@ -118,7 +118,7 @@ test("bad debt requires a reason and acknowledgement before submitting the selec
     receivables: async () => ({ items: [] }), dueReceivableReminders: async () => ({ items: [] }),
   };
   const mocks = {
-    react, "../api": { api },
+    react, "../api": { api }, "../features/generalLedger": { testGstCollectionsEnabled: () => false },
     "../features/receivablesClient": { receivablesClient: {
       ledger: async () => ({ items: [] }), due: async () => ({ items: [] }),
       history: async () => ({ items: [] }),

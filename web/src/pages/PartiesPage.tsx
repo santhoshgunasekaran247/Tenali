@@ -12,8 +12,8 @@ import type { Party, PartyCreateInput, PartyType } from "../types";
 
 const PARTY_TYPES: Array<{ value: PartyType; label: string }> = [
   { value: "customer", label: "Customer" },
-  { value: "vendor", label: "Vendor" },
-  { value: "customer_vendor", label: "Customer + Vendor" },
+  { value: "vendor", label: "Supplier" },
+  { value: "customer_vendor", label: "Customer + Supplier" },
   { value: "employee", label: "Employee" },
   { value: "friend", label: "Friend" },
   { value: "other", label: "Other" },
@@ -123,7 +123,7 @@ export function PartiesPage() {
           <PortalHomeLink />
           <p className="eyebrow">OPERATIONS · CONTACTS</p>
           <h1>Contacts</h1>
-          <p>Manage customers, vendors and other business contacts for billing, purchases, settlements and reporting.</p>
+          <p>Manage customers, suppliers and other business contacts for billing, purchases, settlements and reporting.</p>
         </section>
         {user && ["owner", "admin"].includes(user.role) ? <p><Link className="ops-inline-link" to="/portal/online-customers">Manage online customer accounts separately</Link></p> : null}
 
@@ -226,7 +226,7 @@ export function PartiesPage() {
               <input
                 value={search}
                 onChange={(event) => { setSearch(event.target.value); resetPage(); }}
-                placeholder="Search by name, nickname or phone"
+                placeholder="Search by name, code, nickname or phone"
               />
               <label className="ops-toggle">
                 <input
@@ -261,6 +261,7 @@ export function PartiesPage() {
                       <td>
                         <strong>{party.legal_name}</strong>
                         <div>{party.nickname || "-"}</div>
+                        {(party.party_type === "vendor" || party.party_type === "customer_vendor") && <div>Supplier code: {party.id}</div>}
                       </td>
                       <td>{party.party_type}</td>
                       <td>

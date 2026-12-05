@@ -56,6 +56,14 @@ class ProductInput(ItemDetails):
     best_seller: bool = False
     sru_special: bool = False
     home_order: int = Field(default=999, ge=0, le=99999)
+    inventory_purpose: Literal["for_sale", "own_use"] = "for_sale"
+
+    @model_validator(mode="after")
+    def own_use_is_not_sold(self):
+        # Items the business keeps for its own use (furniture, tools, supplies) never appear on the storefront.
+        if self.inventory_purpose == "own_use":
+            self.catalog_visible = self.best_seller = self.sru_special = False
+        return self
 
     @field_validator("image_background", mode="before")
     @classmethod
@@ -129,6 +137,8 @@ class StockAdjustment(BaseModel):
     direction: Literal["IN", "OUT"]
     quantity: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
     notes: str = Field(min_length=1, max_length=1000)
+    # What one piece cost; used to value opening stock when the books are started.
+    unit_cost: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
 
 
 class StockTransferLine(BaseModel):

@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
@@ -11,6 +12,7 @@ from uuid import UUID
 from fastapi import HTTPException, Request
 from sqlalchemy import text
 
+from app.core.database import SessionLocal, scoped_session
 from app.services.catalog_service import CatalogService
 from app.services import policies
 from app.services.storefront_access import ensure_storefront_enabled
@@ -92,12 +94,11 @@ def context(db, request: Request, path: str):
     return str(tenant["id"]), base, path
 
 
-def scope_catalog(db, company_id: str):
-    db.info["tenant_context"] = {"company_id": company_id, "role": "public", "user_id": None}
-    connection = db.connection()
-    connection.execute(text("select set_config('app.tenant_id',:company,true),set_config('app.actor_user_id','',true)"),
-                       {"company": company_id})
-    connection.exec_driver_sql("SET LOCAL ROLE tenali_runtime")
+@contextmanager
+def scope_catalog(company_id: str):
+    with scoped_session(SessionLocal) as db:
+        db.info["tenant_context"] = {"company_id": company_id, "role": "public", "user_id": None}
+        yield db
 
 
 def storefront_copy(value: str, company: dict) -> str:
@@ -138,24 +139,25 @@ def unavailable(status: int, message: str) -> SeoPage:
                    body=f"<main><h1>{escape(message)}</h1></main>")
 
 
-def build_page(db, request: Request, url: str) -> SeoPage:
+def build_page(request: Request, url: str) -> SeoPage:
     try:
         parsed = urlsplit(url)
     except ValueError as error:
         raise HTTPException(422, "Use a valid site-relative page path") from error
     if parsed.scheme or parsed.netloc:
         raise HTTPException(422, "Use a site-relative page path")
-    company_id, base, path = context(db, request, parsed.path)
-    path = path.rstrip("/") or "/"
-    query = parse_qs(parsed.query, keep_blank_values=True)
-    if any(path == item or path.startswith(item + "/") for item in PRIVATE_PATHS):
-        return SeoPage(title="Sign in to Tenali", description="Sign in to your Tenali account.",
-                       body="<main><h1>Sign in to Tenali</h1><p>Enable JavaScript to use the application.</p></main>")
-    if path == "/policies" or path.startswith("/policies/"):
-        page = policy_page(db, request, company_id, base, path)
-        if parsed.query:
-            page.indexable = False
-        return page
+    with SessionLocal() as identity_db:
+        company_id, base, path = context(identity_db, request, parsed.path)
+        path = path.rstrip("/") or "/"
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        if any(path == item or path.startswith(item + "/") for item in PRIVATE_PATHS):
+            return SeoPage(title="Sign in to Tenali", description="Sign in to your Tenali account.",
+                           body="<main><h1>Sign in to Tenali</h1><p>Enable JavaScript to use the application.</p></main>")
+        if path == "/policies" or path.startswith("/policies/"):
+            page = policy_page(identity_db, request, company_id, base, path)
+            if parsed.query:
+                page.indexable = False
+            return page
     if not company_id:
         if path not in {"/", "/index.html"}:
             return unavailable(404, "Page not found")
@@ -180,27 +182,27 @@ def build_page(db, request: Request, url: str) -> SeoPage:
                               "url": base + "/", "logo": base + "/tenali-logo.png"}],
         )
     try:
-        scope_catalog(db, company_id)
-        ensure_storefront_enabled(db, company_id)
-        catalog = CatalogService(db)
-        product = None
-        if path.startswith("/products/"):
-            product_id = path.removeprefix("/products/")
-            try:
-                UUID(product_id)
-            except ValueError:
-                return unavailable(404, "Product not found")
-            data = catalog.product_detail(product_id, company_id)
-            product = data["product"]
-        elif path in {"/", "/index.html", "/brand", "/brand.html"}:
-            data = catalog.list(company_id, brand=query.get("brand", [None])[0],
-                                category=query.get("category", [None])[0], search=query.get("q", [None])[0])
-            if (query.get("brand") and not data["selected_brand"]) or (
-                query.get("category", ["all"])[0] != "all" and not data["selected_category"]
-            ):
-                return unavailable(404, "Collection not found")
-        else:
-            return unavailable(404, "Page not found")
+        with scope_catalog(company_id) as catalog_db:
+            ensure_storefront_enabled(catalog_db, company_id)
+            catalog = CatalogService(catalog_db)
+            product = None
+            if path.startswith("/products/"):
+                product_id = path.removeprefix("/products/")
+                try:
+                    UUID(product_id)
+                except ValueError:
+                    return unavailable(404, "Product not found")
+                data = catalog.product_detail(product_id, company_id)
+                product = data["product"]
+            elif path in {"/", "/index.html", "/brand", "/brand.html"}:
+                data = catalog.list(company_id, brand=query.get("brand", [None])[0],
+                                    category=query.get("category", [None])[0], search=query.get("q", [None])[0])
+                if (query.get("brand") and not data["selected_brand"]) or (
+                    query.get("category", ["all"])[0] != "all" and not data["selected_category"]
+                ):
+                    return unavailable(404, "Collection not found")
+            else:
+                return unavailable(404, "Page not found")
     except HTTPException as error:
         if error.status_code not in {403, 404}:
             raise
@@ -314,34 +316,35 @@ def web_template() -> str:
     return template
 
 
-def sitemap(db, request: Request, url: str) -> str:
+def sitemap(request: Request, url: str) -> str:
     parsed = urlsplit(url)
-    company_id, base, path = context(db, request, parsed.path.removesuffix("/sitemap.xml") or "/")
-    if path != "/":
-        raise HTTPException(404, "Sitemap not found")
-    published = policies.published_list(db, company_id)["items"]
+    with SessionLocal() as identity_db:
+        company_id, base, path = context(identity_db, request, parsed.path.removesuffix("/sitemap.xml") or "/")
+        if path != "/":
+            raise HTTPException(404, "Sitemap not found")
+        published = policies.published_list(identity_db, company_id)["items"]
     if not company_id:
         urls = [base + "/", base + "/policies/platform"]
         urls.extend(base + "/policies/platform/" + item["kind"] for item in published)
     else:
-        scope_catalog(db, company_id)
-        ensure_storefront_enabled(db, company_id)
-        page_value = parse_qs(parsed.query).get("page", [None])[0]
-        count = db.execute(text("""select count(*) from products
-            where company_id=:company and is_active and catalog_visible"""), {"company": company_id}).scalar_one()
-        if page_value is None and count > 1000:
-            entries = "".join(f"<sitemap><loc>{escape(base)}/sitemap.xml?page={number}</loc></sitemap>"
-                              for number in range(1, (count + 999) // 1000 + 1))
-            return f'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</sitemapindex>'
-        if page_value is not None and (not page_value.isascii() or not page_value.isdigit() or len(page_value) > 8 or int(page_value) < 1):
-            raise HTTPException(422, "Invalid sitemap page")
-        page = int(page_value or "1")
-        if page > max(1, (count + 999) // 1000):
-            raise HTTPException(404, "Sitemap page not found")
-        rows = db.execute(text("""select id from products where company_id=:company and is_active and catalog_visible
-            order by id limit 1000 offset :offset"""), {"company": company_id, "offset": (page - 1) * 1000}).scalars()
-        urls = ([base + "/", base + "/brand", base + "/policies/tenant"] if page == 1 else []) + [base + "/products/" + str(item) for item in rows]
-        if page == 1:
-            urls.extend(base + "/policies/tenant/" + item["kind"] for item in published)
+        with scope_catalog(company_id) as catalog_db:
+            ensure_storefront_enabled(catalog_db, company_id)
+            page_value = parse_qs(parsed.query).get("page", [None])[0]
+            count = catalog_db.execute(text("""select count(*) from products
+                where company_id=:company and is_active and catalog_visible"""), {"company": company_id}).scalar_one()
+            if page_value is None and count > 1000:
+                entries = "".join(f"<sitemap><loc>{escape(base)}/sitemap.xml?page={number}</loc></sitemap>"
+                                  for number in range(1, (count + 999) // 1000 + 1))
+                return f'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</sitemapindex>'
+            if page_value is not None and (not page_value.isascii() or not page_value.isdigit() or len(page_value) > 8 or int(page_value) < 1):
+                raise HTTPException(422, "Invalid sitemap page")
+            page = int(page_value or "1")
+            if page > max(1, (count + 999) // 1000):
+                raise HTTPException(404, "Sitemap page not found")
+            rows = catalog_db.execute(text("""select id from products where company_id=:company and is_active and catalog_visible
+                order by id limit 1000 offset :offset"""), {"company": company_id, "offset": (page - 1) * 1000}).scalars()
+            urls = ([base + "/", base + "/brand", base + "/policies/tenant"] if page == 1 else []) + [base + "/products/" + str(item) for item in rows]
+            if page == 1:
+                urls.extend(base + "/policies/tenant/" + item["kind"] for item in published)
     entries = "".join(f"<url><loc>{escape(url)}</loc></url>" for url in urls)
     return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'

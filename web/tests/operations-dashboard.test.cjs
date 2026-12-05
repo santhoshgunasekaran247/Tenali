@@ -36,10 +36,10 @@ test("daily, monthly and custom views show the financial overview and limitation
   for (const [period, label] of [["day", "Daily"], ["month", "Monthly"], ["range", "Date range"]]) {
     const html = render(period);
     assert.match(html, new RegExp(`${label} financial overview`));
-    assert.match(html, /Net account cash flow/);
+    assert.match(html, /Money in minus money out \(not profit\)/);
     assert.match(html, /It is not profit/);
     assert.doesNotMatch(html, /Estimated profit \/ loss/);
-    assert.match(html, /Account outflow/);
+    assert.match(html, /Money paid out/);
     assert.match(html, /Transfers between accounts are excluded/);
   }
   assert.match(render("range"), /From date/);
@@ -61,7 +61,7 @@ test("outstanding balances appear first, grouped by scope and linked to follow-u
   assert.match(html, /<h3>Collections<\/h3>/);
   assert.match(html, /<h3>Borrowing &amp; refunds<\/h3>/);
   assert.match(html, /Borrowed less repaid/);
-  for (const text of ["Open receivables", "Reminders due", "Bad debt cases", "Net borrowing outstanding", "Refunds to pay customers", "Vendor refunds to receive"]) {
+  for (const text of ["Open receivables", "Reminders due", "Bad debt cases", "Net borrowing outstanding", "Refunds to pay customers", "Supplier refunds to receive"]) {
     assert.equal(html.split(text).length - 1, 1);
   }
   assert.match(html, /href="\/portal\/receivables\?status=OPEN"/);

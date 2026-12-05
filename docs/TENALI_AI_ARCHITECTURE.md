@@ -666,13 +666,15 @@ balance/cancellation/reversal rules through optional bounded read filters while
 preserving ordinary API list defaults. Runtime schema fallback writes are refused
 by AI adapters; database migrations are mandatory.
 
-Company-wide account/transaction/borrowing ledgers require unrestricted stores.
+Company-wide account/transaction/borrowing reads require unrestricted stores.
 Store-limited members cannot discover or execute those adapters. Other documents
 are filtered by permitted stores; standalone receivables and refunds without a
 matching document store are excluded for restricted members. Module access and
 current membership are rechecked before reads as in Phase 2A.
 
-Account as_of returns historical ledger balances. Lock as_of checks the date against
+Account as_of returns historical payment-account balances. Transactions and the
+account journal describe payment-account movements, not a double-entry general
+ledger or complete financial statements. Lock as_of checks the date against
 currently active locks, not historical lock state. Other date filters select document
 date/due date/creation date as documented, not historical payment snapshots. Scoped
 reorder uses permitted quantities versus configured thresholds and can differ from
@@ -777,9 +779,13 @@ deletion and one transaction deletion. Owners/admins need unrestricted store sco
 the underlying module, reviewed action, tenant grant and separately enabled posting.
 They require an impact preview and exact typed business label. Existing cancellation
 and deletion dependency rules are reused: invoice deletion/reset-all/administrative
-settings are not offered, used products cannot be deleted, paid cancellations create
-pending refunds rather than immediate cash refunds, and reserved/consumed stock blocks
-invalid cancellation. Existing immutable deletion archives remain authoritative.
+settings are not offered, used products cannot be deleted, legacy paid cancellations
+create pending refunds rather than immediate cash refunds, and reserved/consumed stock
+blocks invalid cancellation. Experimental ledger-linked cancellations require prior
+payment reversal, and settlement of a ledger-linked refund reversal is unsupported.
+Isolated revision-086 tests exercise approved AI cancellation and refund failures,
+including rollback; they do not cover every AI action or enable refund accounting.
+Existing immutable deletion archives remain authoritative.
 Stock transfers record workspace-user attribution in a narrowly validated new column;
 legacy profile attribution is retained and tenant credentials receive no SELECT grant.
 
@@ -904,6 +910,9 @@ Audit lookups exclude user/actor identities and all old/new private payloads.
 All-enabled provider context shares repeated action field contracts and supplies
 compact, schema-derived read filters. It retains the existing 20,000-byte conservative
 paid-input bound; it does not increase budgets or add a second synthesis call.
+When the base context exceeds its available budget, repeated field sequences are
+shared using explicitly described field-group tokens; all offered fields and required
+fields remain present. If the result still exceeds the budget, the request is rejected.
 Accounting-period close/reopen, reset-all, identity/shopper linking and administrative
 tax/company settings remain manual. No arbitrary delete APIs or SQL tools are added.
 Downgrade refuses to erase executed Operations outcomes; disable policies to roll back
@@ -936,6 +945,10 @@ require operational approval.
   new entry starts a separate plan instead of overwriting another pending operation.
   Text can update a unique pending prerequisite within that parent; changing a review
   rotates its identity and rewires parent bindings without orphaning the parent.
+  Purchase bundles retain explicitly selected store, account and vendor IDs across
+  review; name-only selections are resolved again during review, and unpaid bundles
+  do not require a payment account. An omitted sales ledger attestation stays omitted
+  rather than being treated as an explicit request.
 - Unique exact name matches are selected automatically. Ambiguous/partial matches
   become record choices; **Create new** prepares an allowed prerequisite. A search
   with no matches and no truncation prepares a named missing party, product, variant,

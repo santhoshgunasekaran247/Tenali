@@ -212,6 +212,32 @@ intrinsic dimensions, keeping portrait and landscape images aligned in each shel
   details; they do not combine inflows, outflows and transfers into a total.
   Bounded results may not contain a total; narrow the question when more
   records match.
+- Accounts' **Account Tally** and **Audit Journal** are money movement summaries,
+  not a financial trial balance or a complete double-entry general ledger.
+  In Recent Transactions, select a business-owned Bank or Cash account, click
+  Apply, then enable the per-account debit/credit view: money in debits that
+  cash/bank asset; money out credits it. Transfers show only the selected
+  account's side (source credit, destination debit), using recorded account IDs,
+  including reversal rows. Card, UPI, Other, non-company and unknown accounts
+  are not classified as cash/bank assets. Columns cover the current page, not
+  opening/running balances or inferred counterpart accounts; CSV formats remain
+  unchanged. Account Tally uses only the applied end date, not the other
+  transaction filters; journal summaries cover their full matching period.
+  The journal's quarterly and half-yearly buckets start on calendar quarters
+  and Indian financial half-years (April and October), respectively. Financial
+  years run April–March; the existing Yearly option remains January–December.
+  When only an end date is selected, the default start is calculated from that
+  end date; weekly defaults to the preceding six days plus the end date.
+  These are money movements, not financial statements.
+  A separate experimental cash-GL UI is default-off behind
+  `VITE_CASH_GL_ENABLED`. It requires explicit mappings and an acknowledged,
+  irreversible new-test-tenant activation; activation blocks sales, purchases
+  and other unsupported sources. Staff can read posting status and explicitly
+  select one-sided counterparts without administrator mapping access. This is
+  not full accounting; default GL HTTP reports exclude cash vouchers. An
+  optional administrator-only reconciliation view includes posted vouchers
+  but remains incomplete; see `docs/GENERAL_LEDGER_HTTP_INTERFACE.md`.
+  See `docs/MANUAL_CASH_POSTING_STATUS.md` before considering the experiment.
 - The Operations Dashboard supports a month, a single day, or an inclusive
   custom date range. Sales and purchase bills reflect documents not cancelled
   by the end of the selected period. Net account cash flow is external money

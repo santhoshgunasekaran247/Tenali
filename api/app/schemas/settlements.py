@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.money import PositiveMoney
 
@@ -17,6 +17,7 @@ class BorrowingEntryCreate(BaseModel):
     reference: str | None = None
     notes: str | None = None
     create_account_transaction: bool = True
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class BorrowingEntryOut(BaseModel):

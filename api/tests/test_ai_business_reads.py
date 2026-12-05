@@ -80,6 +80,18 @@ class BusinessReadUnitTests(unittest.TestCase):
             self.assertEqual(error.exception.status_code, 503)
             service.assert_not_called()
 
+    def test_cash_transaction_reads_do_not_claim_to_be_general_ledger(self):
+        identity = {"company_id": uuid4(), "role": "owner"}
+        db = SimpleNamespace(info={})
+        with patch("app.ai.business_reads.managed_schema", return_value=True), \
+             patch("app.ai.business_reads.AccountsService") as accounts, \
+             patch("app.ai.operations_reads.AccountsService") as journal:
+            accounts.return_value.list_transactions.return_value = {"items": []}
+            journal.return_value.list_audit_journal.return_value = {"items": []}
+            for key in ("transactions", "account_journal"):
+                result = business_lookup(db, identity, key, lookup(key).arguments)
+                self.assertIn("not a double-entry general ledger", result["note"])
+
     def test_financial_projection_excludes_full_documents_contacts_and_totals(self):
         identity = {"company_id": uuid4(), "role": "owner"}
         with patch("app.ai.capabilities.business_lookup", return_value={"items": [
@@ -348,13 +360,15 @@ class BusinessReadDatabaseTests(TenantDatabaseCase):
                 results = {key: execute_lookup(db, identity, lookup(key, query="Fixture")) for key in
                            ("accounts", "transactions", "invoices", "purchases", "receivables", "refunds",
                             "borrowings", "reorder", "reconciliation", "period_locks")}
-                self.assertEqual(results["accounts"]["items"][0]["current_balance"], Decimal("100"))
+                self.assertEqual(results["accounts"]["items"][0]["current_balance"], Decimal("150"))
                 self.assertEqual(results["borrowings"]["items"][0]["net_outstanding"], Decimal("60"))
                 self.assertEqual(results["invoices"]["items"][0]["amount_received"], Decimal("25"))
                 self.assertEqual(results["purchases"]["items"][0]["balance_amount"], Decimal("150"))
-                self.assertEqual({row["balance_amount"] for row in results["receivables"]["items"]},
-                                 {Decimal("50"), Decimal("75")})
                 self.assertTrue(results["receivables"]["more_matches"])
+                self.assertEqual(len(results["receivables"]["items"]), 2)
+                self.assertEqual({row["balance_amount"] for row in execute_lookup(
+                    db, identity, lookup("receivables", query="Fixture", limit=5))["items"]},
+                    {Decimal("50"), Decimal("75")})
                 self.assertEqual(results["reorder"]["items"], [])
                 self.assertEqual(len(results["reconciliation"]["items"]), 2)
                 self.assertEqual(len(results["period_locks"]["items"]), 1)
@@ -390,6 +404,21 @@ class BusinessReadDatabaseTests(TenantDatabaseCase):
             for key in ("invoices", "purchases", "receivables", "refunds", "reorder", "reconciliation"):
                 self.assertEqual(execute_lookup(db, no_stores, lookup(key))["items"], [], key)
 
+    def test_pending_refund_rows_are_identified_in_transaction_and_journal_reads(self):
+        from app.ai.capabilities import readable_lookup
+
+        with self.factory() as db:
+            db.info["tenant_context"] = self.identity
+            identity = current_identity(db, self.identity)
+            for key in ("transactions", "account_journal"):
+                result = execute_lookup(db, identity, lookup(
+                    key, from_date=date(2026, 11, 2), to_date=date(2026, 11, 2)))
+                self.assertEqual(len(result["items"]), 2)
+                self.assertTrue(all(row["is_pending_refund"] for row in result["items"]))
+                self.assertTrue(all(row["id"] for row in result["items"]))
+                self.assertIn("no cash movement", result["note"].lower())
+                self.assertIn("no cash movement", readable_lookup({**result, "query": ""}, 2000).lower())
+
     def test_date_status_bounds_and_existing_lists_preserved(self):
         with self.factory() as db:
             db.info["tenant_context"] = self.identity
@@ -406,11 +435,11 @@ class BusinessReadDatabaseTests(TenantDatabaseCase):
             self.assertEqual(len(PurchasesService(db).list_purchases(self.company)["items"]), 2)
             self.assertIn("line_items", PurchasesService(db).list_purchases(self.company)["items"][0])
             self.assertEqual(len(CollectionsService(db).list_receivables(self.company)["items"]), 3)
-            self.assertEqual(AccountsService(db).account_tally(self.company)["total_current_balance"], 100.0)
+            self.assertEqual(AccountsService(db).account_tally(self.company)["total_current_balance"], 150.0)
             historical = execute_lookup(db, identity, lookup("accounts", query="Fixture", as_of=date(2026, 11, 1)))
             self.assertEqual(historical["items"][0]["current_balance"], Decimal("150"))
-            reversed_balance = execute_lookup(db, identity, lookup("accounts", query="Fixture", as_of=date(2026, 11, 2)))
-            self.assertEqual(reversed_balance["items"][0]["current_balance"], Decimal("100"))
+            pending_balance = execute_lookup(db, identity, lookup("accounts", query="Fixture", as_of=date(2026, 11, 2)))
+            self.assertEqual(pending_balance["items"][0]["current_balance"], Decimal("150"))
 
     def test_other_tenant_cannot_read_fixture_records(self):
         other, _, _ = self.register("business-read-other")
@@ -442,7 +471,7 @@ class BusinessReadDatabaseTests(TenantDatabaseCase):
                 self.assertIn("Fixture INV", result["items"][1]["content"])
                 self.assertLessEqual(len(result["items"][1]["content"]), 12000)
                 offered = provider.call_args.args[2]["_read_capabilities"]
-                self.assertEqual(len(offered), 16)
+                self.assertIn("invoices", {item["key"] for item in offered})
                 self.assertNotIn("\\u0915" * 100, provider.call_args.args[0])
                 service.send(conversation["id"], payload)
                 self.assertEqual(provider.call_count, 1)

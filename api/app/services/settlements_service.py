@@ -4,12 +4,15 @@ from datetime import date
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from app.services.runtime_schema import managed_schema
 
 from app.schemas.settlements import BorrowingEntryCreate
+from app.services import borrowing_gl
 from app.services.borrowing_ledger import ACTIVE_BORROWING, LEDGER_SIDE, SETTLING_DIRECTIONS, available_repayment, lock_borrowing_party
-from app.services.period_lock_service import assert_period_open
+from app.services.period_lock_service import assert_period_open, lock_period_for_write
+from app.services.posting_service import replay_posting, request_hash
 
 ALLOWED_DIRECTIONS = set(LEDGER_SIDE)
 # Money enters our account for borrow/collect and leaves it for repay/lend.
@@ -162,15 +165,46 @@ class SettlementsService:
         ).mappings().all()
         return {"items": [dict(row) for row in rows]}
 
+    def _link_loan_party(self, company_id: str, party_id: str, direction: str) -> None:
+        """With the books on, give each lender/borrower its own ledger the first time a loan is recorded."""
+        from app.services import books_setup, cash_gl
+
+        if direction not in LEDGER_SIDE or not borrowing_gl.available() or not cash_gl.active(self.db, company_id):
+            return
+        side = "liability" if LEDGER_SIDE[direction] == "borrow" else "asset"
+        mapped = self.db.execute(text("""select 1 from borrowing_gl_mappings
+            where company_id=:company and party_id=:party and side=:side"""),
+            {"company": company_id, "party": party_id, "side": side}).first()
+        if mapped and borrowing_gl.was_activated(self.db, company_id):
+            return
+        if (self.db.info.get("tenant_context") or {}).get("role") not in {"owner", "admin"}:
+            raise HTTPException(403, "Ask the owner or an administrator to record the first loan with this person, "
+                                     "so it gets its own account in the books")
+        books_setup.ensure_loan_party(self.db, company_id, party_id, side)
+        if not borrowing_gl.was_activated(self.db, company_id):
+            borrowing_gl.activate(self.db, company_id, cash_gl.BOOKS_ON_CONFIRMATION)
+
     def create_borrowing(self, company_id: str | None, payload: BorrowingEntryCreate, *, commit: bool = True) -> dict:
         resolved_company_id = self._resolve_company_id(company_id)
         self._ensure_table()
+        lock_period_for_write(self.db, resolved_company_id, "Borrowing or settlement")
+        self._link_loan_party(resolved_company_id, str(payload.party_id), payload.direction.strip().lower())
+        gl_posting = borrowing_gl.locked_active(self.db, resolved_company_id)
 
         direction = payload.direction.strip().lower()
         if direction not in ALLOWED_DIRECTIONS:
             raise HTTPException(status_code=422, detail="direction must be borrow, repay, lend or collect")
         if payload.amount <= 0:
             raise HTTPException(status_code=422, detail="amount must be greater than zero")
+
+        if gl_posting:
+            if not payload.idempotency_key or payload.idempotency_key != payload.idempotency_key.strip():
+                raise HTTPException(422, "A nonempty idempotency key is required for borrowing GL")
+            if not payload.account_id or not payload.create_account_transaction:
+                raise HTTPException(422, "Borrowing GL requires an explicitly mapped cash or bank account")
+            replay = replay_posting(self.db, resolved_company_id, "borrowing_gl", payload)
+            if replay is not None:
+                return replay
 
         party = lock_borrowing_party(self.db, resolved_company_id, str(payload.party_id))
 
@@ -195,9 +229,11 @@ class SettlementsService:
                 if direction == "collect":
                     raise HTTPException(422, f"Collection exceeds the amount this party still owes you ({available:.2f})")
                 raise HTTPException(422, f"Repayment exceeds the available outstanding balance ({available:.2f})")
-        row = self.db.execute(
-            text(
-                """
+        extra_columns = ", borrowing_gl_key, borrowing_gl_hash" if gl_posting else ""
+        extra_values = ", :borrowing_gl_key, :borrowing_gl_hash" if gl_posting else ""
+        try:
+            row = self.db.execute(
+                text(f"""
                 insert into borrowings (
                     company_id,
                     party_id,
@@ -206,7 +242,7 @@ class SettlementsService:
                     transaction_date,
                     account_id,
                     reference,
-                    notes
+                    notes{extra_columns}
                 ) values (
                     :company_id,
                     :party_id,
@@ -215,22 +251,34 @@ class SettlementsService:
                     :transaction_date,
                     :account_id,
                     :reference,
-                    :notes
+                    :notes{extra_values}
                 )
                 returning id, company_id, party_id, direction, amount, transaction_date, account_id, reference, notes, created_at
-                """
-            ),
-            {
-                "company_id": resolved_company_id,
-                "party_id": str(payload.party_id),
-                "direction": direction,
-                "amount": payload.amount,
-                "transaction_date": transaction_date,
-                "account_id": str(payload.account_id) if payload.account_id else None,
-                "reference": payload.reference,
-                "notes": payload.notes,
-            },
-        ).mappings().first()
+                """),
+                {
+                    "company_id": resolved_company_id,
+                    "party_id": str(payload.party_id),
+                    "direction": direction,
+                    "amount": payload.amount,
+                    "transaction_date": transaction_date,
+                    "account_id": str(payload.account_id) if payload.account_id else None,
+                    "reference": payload.reference,
+                    "notes": payload.notes,
+                    "borrowing_gl_key": payload.idempotency_key if gl_posting else None,
+                    "borrowing_gl_hash": request_hash(payload) if gl_posting else None,
+                },
+            ).mappings().first()
+        except DBAPIError as exc:
+            message = getattr(getattr(exc.orig, "diag", None), "message_primary", "")
+            if not gl_posting and "Borrowing GL requires an explicit account and idempotent submission" in message:
+                raise HTTPException(503, "Borrowing GL is active for this tenant but currently unavailable") from None
+            if gl_posting and "not database-allowlisted" in message:
+                raise HTTPException(503, "Borrowing GL is active but this tenant is not database-allowlisted") from None
+            if gl_posting and ("Borrowing GL cap exceeded" in message or "Borrowing GL needs active explicit" in message):
+                raise HTTPException(422, message) from None
+            if getattr(getattr(exc.orig, "diag", None), "constraint_name", "") == "borrowing_gl_request_unique":
+                raise HTTPException(409, "This borrowing submission key has already been used") from None
+            raise
 
         if not row:
             raise HTTPException(status_code=500, detail="Failed to create borrowing record")
@@ -240,6 +288,8 @@ class SettlementsService:
                 from_account_id = None
                 to_account_id = str(payload.account_id)
             else:
+                from app.services.payment_accounts import assert_pay_out_account
+                assert_pay_out_account(self.db, resolved_company_id, payload.account_id)
                 from_account_id = str(payload.account_id)
                 to_account_id = None
             description = f"{DESCRIPTIONS[direction]} {party['legal_name']}"
@@ -296,11 +346,13 @@ class SettlementsService:
                 text("update borrowings set source_transaction_id = :transaction where id = :id and company_id = :company"),
                 {"transaction": transaction_id, "id": row["id"], "company": resolved_company_id},
             )
+            if gl_posting:
+                borrowing_gl.post(self.db, resolved_company_id, dict(row), transaction_id)
 
+        result = {**dict(row), "party_name": party["legal_name"]}
+        if gl_posting:
+            borrowing_gl.finish(self.db, resolved_company_id, payload, result)
         if commit:
             self.db.commit()
 
-        return {
-            **dict(row),
-            "party_name": party["legal_name"],
-        }
+        return result

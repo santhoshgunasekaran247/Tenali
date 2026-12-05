@@ -1,6 +1,7 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 import { Header } from "./components/Header";
+import { BooksGate } from "./components/BooksGate";
 import { SeoMetadata } from "./components/SeoMetadata";
 import { RequireWorkspace,StorefrontRoot,useAuth } from "./features/auth";
 import { tenantApiOrigin, tenantBase } from "./features/tenantTransport";
@@ -13,8 +14,10 @@ import { NewWorkspacePage } from "./pages/NewWorkspacePage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { BrandPage } from "./pages/BrandPage";
 import { BusinessPaymentsPage } from "./pages/BusinessPaymentsPage";
+import { PurchaseRequestsPage } from "./pages/PurchaseRequestsPage";
 import { BillingPage } from "./pages/BillingPage";
 import { CompanySetupPage } from "./pages/CompanySetupPage";
+import { SetupWizardPage } from "./pages/SetupWizardPage";
 import { StorefrontDesignPage } from "./pages/StorefrontDesignPage";
 import { CheckoutPage } from "./pages/CheckoutPage";
 import { CartPage } from "./pages/CartPage";
@@ -41,6 +44,11 @@ import { RefundSettlementsPage } from "./pages/RefundSettlementsPage";
 import { StoresPage } from "./pages/StoresPage";
 import { PoliciesPage } from "./pages/PoliciesPage";
 import { TenantPoliciesPage } from "./pages/TenantPoliciesPage";
+import { GeneralLedgerPage } from "./pages/GeneralLedgerPage";
+import { CardSettlementsPage } from "./pages/CardSettlementsPage";
+import { AccountingDashboardPage, AccountingGuidePage, BankAccountsPage, ChartOfAccountsPage, FinancialStatementsPage, LedgersPage, PurchaseReturnsPage, SalesReturnsPage, StockWriteoffsPage } from "./pages/AccountingPages";
+import { AccountingLayout } from "./components/AccountingHelp";
+import { generalLedgerEnabled } from "./features/generalLedger";
 import { PolicyLinks } from "./components/PolicyLinks";
 import { RouteScroll } from "./components/RouteScroll";
 import { StorefrontGate } from "./components/StorefrontGate";
@@ -115,14 +123,34 @@ export default function App() {
         <Route path="/portal/dashboard" element={<OperationsDashboardPage />} />
         <Route path="/portal/parties" element={<PartiesPage />} />
         <Route path="/portal/online-customers" element={<OnlineCustomersPage />} />
+        <Route element={<AccountingLayout />}>
         <Route path="/portal/accounts" element={<AccountsPage />} />
+        <Route path="/portal/accounting/guide" element={<AccountingGuidePage />} />
+        <Route path="/portal/accounting/bank-accounts" element={<BankAccountsPage />} />
+        <Route path="/portal/accounting/card-settlements" element={<CardSettlementsPage />} />
+        {generalLedgerEnabled() ? <>
+          <Route path="/portal/accounting" element={<AccountingDashboardPage />} />
+          <Route path="/portal/accounting/store-close" element={<GeneralLedgerPage key="store-close" view="store-close" />} />
+          <Route path="/portal/accounting/returns" element={<SalesReturnsPage />} />
+          <Route path="/portal/accounting/purchase-returns" element={<PurchaseReturnsPage />} />
+          <Route path="/portal/accounting/stock-writeoffs" element={<StockWriteoffsPage />} />
+          <Route path="/portal/accounting/ledgers" element={<LedgersPage />} />
+          <Route path="/portal/accounting/chart" element={<ChartOfAccountsPage />} />
+          <Route path="/portal/accounting/vouchers" element={<GeneralLedgerPage key="vouchers" view="vouchers" />} />
+          <Route path="/portal/accounting/statements" element={<FinancialStatementsPage />} />
+          <Route path="/portal/general-ledger" element={<GeneralLedgerPage key="setup" view="setup" />} />
+        </> : null}
         <Route path="/portal/settlements" element={<SettlementsPage />} />
         <Route path="/portal/settlements/refunds" element={<RefundSettlementsPage />} />
         <Route path="/portal/business-payments" element={<BusinessPaymentsPage />} />
         <Route path="/portal/receivables" element={<ReceivablesPage />} />
-        <Route path="/portal/purchases" element={<PurchasesPage />} />
-        <Route path="/portal/billing" element={<BillingPage />} />
+        <Route path="/portal/reports" element={<ReportsPage />} />
+        </Route>
+        <Route path="/portal/purchase-requests" element={<PurchaseRequestsPage />} />
+        <Route path="/portal/purchases" element={<BooksGate action="purchase"><PurchasesPage /></BooksGate>} />
+        <Route path="/portal/billing" element={<BooksGate action="sale"><BillingPage /></BooksGate>} />
         <Route path="/portal/company" element={<CompanySetupPage />} />
+        <Route path="/portal/setup" element={<SetupWizardPage />} />
         <Route path="/portal/storefront-design" element={<StorefrontDesignPage />} />
         <Route path="/portal/policies" element={<TenantPoliciesPage />} />
         <Route path="/portal/stores" element={<StoresPage />} />
@@ -134,7 +162,6 @@ export default function App() {
         <Route path="/portal/masters/hsn" element={<MasterDataPage />} />
         <Route path="/portal/masters/brands" element={<InventoryMasterPage key="brands" kind="brands" />} />
         <Route path="/portal/masters/categories" element={<InventoryMasterPage key="categories" kind="categories" />} />
-        <Route path="/portal/reports" element={<ReportsPage />} />
         <Route path="/portal/audit" element={<AuditPage />} />
         <Route path="/portal/team" element={<TeamPage/>}/>
         <Route path="/portal/account" element={<AccountPage/>}/>

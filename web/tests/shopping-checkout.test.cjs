@@ -208,9 +208,9 @@ test("cards omit WhatsApp when the store turns enquiries off", () => {
 
 test("storefront display settings default safely and products group in catalogue order", () => {
   const { storefrontDisplay } = load("features/catalog/storefrontDisplay.ts", {});
-  assert.deepEqual({ ...storefrontDisplay(undefined) }, { show_bulk_pricing: true, whatsapp_enquiry_enabled: true, corner_style: "rounded" });
+  assert.deepEqual({ ...storefrontDisplay(undefined) }, { show_bulk_pricing: true, whatsapp_enquiry_enabled: true, corner_style: "rounded", logo_shape: "original" });
   assert.deepEqual({ ...storefrontDisplay({ storefront_content: { display: { show_bulk_pricing: false, whatsapp_enquiry_enabled: false, corner_style: "square" } } }) },
-    { show_bulk_pricing: false, whatsapp_enquiry_enabled: false, corner_style: "square" });
+    { show_bulk_pricing: false, whatsapp_enquiry_enabled: false, corner_style: "square", logo_shape: "original" });
   const { groupProducts } = load("features/catalog/productGroups.ts", {});
   const groups = groupProducts([{ id: 1, brand_name: "B" }, { id: 2, brand_name: "A" }, { id: 3, brand_name: "B" }], product => product.brand_name);
   assert.equal(JSON.stringify(groups.map(group => [group.name, group.products.map(product => product.id)])), JSON.stringify([["B", [1, 3]], ["A", [2]]]));
@@ -223,14 +223,15 @@ test("storefront pages honour the bulk-pricing and WhatsApp toggles and use hori
     assert.match(page, /show_bulk_pricing \?/, file);
     assert.match(page, /whatsapp_enquiry_enabled \?|whatsapp_enquiry_enabled\?/, file);
   }
-  assert.equal((source("pages/HomePage.tsx").match(/<ProductRail /g) || []).length, 3);
+  assert.equal((source("pages/HomePage.tsx").match(/<ProductRail /g) || []).length, 5);
   assert.match(source("pages/HomePage.tsx"), /<ProductRail [^>]*className="brand-rail"/);
   assert.match(source("components/ProductRail.tsx"), /data-more-next=/);
   assert.match(source("styles.css"), /\.product-rail\[data-more-next\] \.product-rail-track \{[^}]*mask-image/);
   assert.match(source("styles.css"), /grid-auto-columns: calc\(\(100vw - var\(--rail-bleed\) - 2 \* var\(--rail-gap\)\) \/ 2\.2\)/);
   assert.doesNotMatch(source("pages/BrandPage.tsx"), /<ProductRail /);
   assert.match(source("pages/BrandPage.tsx"), /className="product-grid compact-product-grid"/);
-  assert.match(source("pages/CompanySetupPage.tsx"), /id="storefront-display"[\s\S]*show_bulk_pricing[\s\S]*whatsapp_enquiry_enabled[\s\S]*corner_style/);
+  assert.match(source("pages/CompanySetupPage.tsx"), /id="storefront-display"[\s\S]*show_bulk_pricing[\s\S]*whatsapp_enquiry_enabled/);
+  assert.match(source("pages/StorefrontDesignPage.tsx"), /corner_style/);
   assert.match(source("components/Header.tsx"), /applyCornerStyle\(storefrontDisplay\(/);
 });
 
@@ -315,7 +316,7 @@ test("party search shows clickable matches and explains when nothing matches", (
   assert.match(source, /event\.key === "Enter"/);
   assert.equal(typeof PartySelect, "function");
   const editor = readFileSync(path.join(__dirname, "..", "src", "components", "InventoryForms.tsx"), "utf8");
-  assert.match(editor, /emptyHint="Only vendors mapped to this product can be preferred/);
+  assert.match(editor, /emptyHint="Only suppliers mapped to this product can be preferred/);
 });
 
 test("category and brand pages use a slim hero with a green WhatsApp action", () => {

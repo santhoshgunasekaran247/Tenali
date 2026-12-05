@@ -55,12 +55,13 @@ REGISTRY = {
                        ("id", "name", "code", "is_active")),
         ReadCapability("categories", "/inventory", "Find product category names and codes.",
                        ("id", "name", "code", "is_active")),
-        ReadCapability("accounts", "/accounts", "Search active account names and balances as_of a date (null=today). Company-wide ledger requires unrestricted store access. No bank/contact details. Empty query lists a bounded subset.",
+        ReadCapability("accounts", "/accounts", "Search active payment-account names and balances as_of a date (null=today). Company-wide access requires unrestricted stores. No bank/contact details. Empty query lists a bounded subset.",
                        ("account_id", "account_name", "account_type", "is_company_account", "opening_balance",
                         "total_inflow", "total_outflow", "current_balance", "transaction_count", "last_transaction_date")),
-        ReadCapability("transactions", "/accounts", "Search posted transactions by account nickname/reference/category and transaction date range. Includes reversals; requires unrestricted store access. No descriptions or account credentials.",
+        ReadCapability("transactions", "/accounts", "Search payment-account transactions by account nickname/reference/category and transaction date range, not a double-entry general ledger. Pending refund placeholders are not cash movements. Requires unrestricted store access. No descriptions or account credentials.",
                        ("id", "from_account_name", "to_account_name", "direction", "amount", "payment_mode",
-                        "category", "transaction_date", "source_type", "is_reversed", "reversal_of_transaction_id")),
+                        "category", "transaction_date", "source_type", "is_reversed", "reversal_of_transaction_id",
+                        "is_pending_refund")),
         ReadCapability("invoices", "/billing", "Search invoices by number/customer, invoice date range and current collection status UNPAID/PARTIAL/SETTLED/BAD_DEBT, or CANCELLED document status. Optional verified store_id. Empty query returns recent bounded records, not totals.",
                        ("id", "invoice_number", "customer_name", "store_code", "invoice_date", "total",
                         "amount_received", "status", "collection_status", "due_date")),
@@ -101,8 +102,8 @@ REGISTRY = {
                        ("id", "party_id", "party_name", "invoice_id", "status", "amount_due", "amount_received", "due_date", "reminder_date")),
         ReadCapability("reminder_history", "/collections", "Recorded reminders by party/receivable UUID, reminded-at date range and permitted store. No notes or actors.",
                        ("id", "receivable_id", "party_name", "reminder_date", "next_reminder_date", "reminded_at")),
-        ReadCapability("account_journal", "/accounts", "Bounded daily journal entries with explicit optional dates, no text search or totals; use report_export for complete CSV. Unrestricted stores.",
-                       ("id", "period_key", "direction", "amount", "from_account_name", "to_account_name", "category", "transaction_date", "is_reversed")),
+        ReadCapability("account_journal", "/accounts", "Bounded daily payment-account transaction journal, not a double-entry general ledger; pending refund placeholders are not cash movements. Explicit optional dates, no text search or totals; use report_export for complete CSV. Unrestricted stores.",
+                       ("id", "period_key", "direction", "amount", "from_account_name", "to_account_name", "category", "transaction_date", "is_reversed", "is_pending_refund")),
         ReadCapability("audit_events", "/reports", "Audit identifiers/actions by action/entity text and creation date range. No actors or private old/new payloads. Unrestricted stores.",
                        ("id", "action", "entity_type", "entity_id", "created_at")),
         ReadCapability("business_payments", "/accounts", "Original standalone outflows by account/reference/category and transaction dates; is_reversed marks reversed originals. Reversal entries are in transactions. Not bill settlement. Unrestricted stores.",
@@ -493,7 +494,10 @@ def readable_row(row):
         if (value in (None, "") or value is False or key in HIDDEN_FIELDS or key.endswith("_id")
                 or str(value) == title):
             continue
-        details.append(field_label(key) if value is True else f"{field_label(key)} {display_value(key, value)}")
+        if key == "is_pending_refund" and value is True:
+            details.append("refund pending — no cash movement")
+        else:
+            details.append(field_label(key) if value is True else f"{field_label(key)} {display_value(key, value)}")
     return "• " + ": ".join(part for part in (title, " · ".join(details)) if part)
 
 

@@ -14,7 +14,8 @@ function load(file, overrides = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   vm.runInNewContext(compiled, { exports, window: overrides.window, document: overrides.document, Node: overrides.Node,
-    require: name => overrides[name] || (name === "../features/useDismissOutside" ? { useDismissOutside() {} } : require(name)) });
+    require: name => overrides[name] || (name === "../features/useDismissOutside" ? { useDismissOutside() {} }
+      : name === "./generalLedger" ? { generalLedgerEnabled: () => false } : require(name)) });
   return exports;
 }
 const navigation = load("features/portalNavigation.ts");
@@ -29,16 +30,15 @@ test("online operations come first and provider setup has a separate admin menu"
   }
   assert.ok(!owner.some(entry => entry.path === "/portal/masters"));
   const portal = source("pages/PortalPage.tsx");
-  const operations = portal.slice(portal.indexOf("const operationsLinks"), portal.indexOf("const adminMaintenanceLinks"));
-  const admin = portal.slice(portal.indexOf("const adminMaintenanceLinks"), portal.indexOf("const workflowSections"));
-  for (const [label, module] of [["Brands", "inventory"], ["Categories", "inventory"], ["HSN / GST", "masters"]]) {
-    assert.match(operations, new RegExp(`label: "${label}".*module: "${module}"`));
+  for (const [route, module] of [["/portal/masters/brands", "inventory"], ["/portal/masters/categories", "inventory"], ["/portal/masters/hsn", "masters"]]) {
+    assert.equal(navigation.portalEntries.find(entry => entry.path === route).module, module);
   }
-  assert.doesNotMatch(admin, /label: "Master Data"/);
+  assert.ok(!navigation.portalEntries.some(entry => entry.label === "Master Data"));
   const staff = navigation.visiblePortalEntries({ role: "staff", modules: ["orders"] });
   assert.ok(!staff.some(entry => ["/portal/checkout", "/portal/checkout-setup"].includes(entry.path)));
   assert.match(source("App.tsx"), /path="\/portal\/checkout-setup" element={<CheckoutAdminPage key="setup" setupOnly/);
-  assert.match(source("pages/PortalPage.tsx"), /const operationsLinks[^=]*= \[\s*{ label: "Online Orders"/);
+  assert.match(portal, /\["Operations", "Accounting", "Admin"\] as const\)\.map/);
+  assert.match(portal, /visiblePortalEntries\(auth\.user\)/);
   assert.match(source("styles.css"), /\.checkout-orders-heading select \{ width: 100%; min-width: 0; max-width: 100%; \}/);
 });
 
@@ -153,7 +153,7 @@ test("desktop and mobile navigation share direct links and respect module/role a
   assert.match(launcher, /href="\/portal\/ai"/);
   assert.match(launcher, /src="\/tenali-assistant.png"/);
   const groups = [...mobile.matchAll(/<details class="portal-nav-group"( open="")?><summary[^>]*><span class="portal-nav-label">([^<]+)/g)];
-  assert.deepEqual(groups.map(group => group[2]), ["Operations", "Admin", "My Workspace"]);
+  assert.deepEqual(groups.map(group => group[2]), ["Operations", "Accounting", "Admin", "My Workspace"]);
   assert.deepEqual(groups.filter(group => group[1]).map(group => group[2]), ["Operations"]);
   assert.deepEqual(Array.from(navigation.portalEntries.filter(entry => !entry.group), entry => entry.label), ["Dashboard", "Tenali AI"]);
 });
@@ -258,4 +258,56 @@ test("launcher grows from its bottom-right corner on hover and keyboard focus wi
   assert.match(css, /\.tenali-launcher img \{[^}]*transform-origin: bottom right;[^}]*transition: transform 450ms/);
   assert.match(css, /\.tenali-launcher:hover img, \.tenali-launcher:focus-visible img \{ transform: scale\(2\.5\); \}/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.tenali-launcher img \{ transition: none; \}/);
+});
+
+test("manual general ledger entry stays hidden unless its build flag is on", () => {
+  const user = { role: "owner", modules: [] };
+  const off = navigation.visiblePortalEntries(user);
+  assert.ok(!off.some(entry => entry.path === "/portal/general-ledger"));
+  const enabled = load("features/portalNavigation.ts", { "./generalLedger": { generalLedgerEnabled: () => true } });
+  assert.ok(enabled.visiblePortalEntries(user).some(entry => entry.path === "/portal/general-ledger"));
+  assert.ok(!enabled.visiblePortalEntries({ role: "staff", modules: ["billing"] }).some(entry => entry.path === "/portal/general-ledger"));
+});
+
+test("accountants see finance modules without administrator destinations", () => {
+  const enabled = load("features/portalNavigation.ts", { "./generalLedger": { generalLedgerEnabled: () => true } });
+  const accountant = enabled.visiblePortalEntries({
+    role: "accountant",
+    modules: ["accounts", "purchases", "reports", "settlements"],
+  });
+  for (const route of ["/portal/general-ledger", "/portal/accounts", "/portal/purchases",
+    "/portal/reports", "/portal/settlements"]) {
+    assert.ok(accountant.some(entry => entry.path === route), `${route} should be visible`);
+  }
+  for (const route of ["/portal/team", "/portal/stores", "/portal/company", "/portal/billing",
+    "/portal/inventory", "/portal/checkout"]) {
+    assert.ok(!accountant.some(entry => entry.path === route), `${route} should be hidden`);
+  }
+});
+
+test("every Accounting menu screen has a top tab, grouped into record, reports and setup", () => {
+  const help = load("components/AccountingHelp.tsx", {
+    "../features/auth": { useAuth: () => ({ user: null }) },
+    "../features/generalLedger": { generalLedgerEnabled: () => true },
+    "../features/portalNavigation": navigation,
+    "../styles/accounting.css": {},
+  });
+  const tabs = help.accountingScreens.map(screen => screen.path);
+  const menu = navigation.portalEntries.filter(entry => entry.group === "Accounting").map(entry => entry.path);
+  assert.equal(JSON.stringify(menu.filter(path => !tabs.includes(path))), "[]");
+  assert.equal(help.accountingSections.map(section => section.title).join("|"), "Record|Reports|Setup & help");
+  assert.ok(!navigation.portalEntries.some(entry => entry.path === "/portal/setup"));
+});
+
+test("first-day setup is complete once business, shop, books, bank and links are done; loans are optional", () => {
+  const progress = load("features/setupProgress.ts", { "../api": { api: {} } });
+  const company = { company_name: "Acme", address: "Chennai", gst_registered: false };
+  const stores = [{ is_active: true, kind: "offline" }];
+  const books = { books_on: true, loan_accounts: [], money_accounts: [
+    { kind: "bank", store_name: null, linked: true, balance: 0 }, { kind: "cash", store_name: "Shop", linked: true, balance: 0 }] };
+  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, books)), true);
+  const unlinked = { ...books, money_accounts: [{ ...books.money_accounts[0], linked: false }] };
+  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, unlinked)), false);
+  assert.equal(progress.setupComplete(progress.setupStepsDone(company, [], books)), false);
+  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, { ...books, money_accounts: [books.money_accounts[1]] })), false);
 });

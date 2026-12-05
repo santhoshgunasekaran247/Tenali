@@ -27,6 +27,9 @@ class Result:
     def all(self):
         return self.rows
 
+    def scalar_one_or_none(self):
+        return None
+
     def __iter__(self):
         return iter(self.rows)
 
@@ -38,8 +41,8 @@ class FakeDb:
         self.rows = rows
         self.calls = []
 
-    def execute(self, query, params):
-        self.calls.append((str(query), dict(params)))
+    def execute(self, query, params=None):
+        self.calls.append((str(query), dict(params or {})))
         return Result(self.rows)
 
 
@@ -160,6 +163,87 @@ class HistoryTests(unittest.TestCase):
             self.assertIsNone(db.calls[-1][1]["to_date"])
             with self.assertRaises(HTTPException):
                 service.export_sales_register_csv(None, collection_status="wrong")
+
+    def test_sales_register_uses_document_supply_classification(self):
+        class SalesResult(Result):
+            def scalar_one_or_none(self):
+                return "33GST"
+
+        class SalesDb(FakeDb):
+            def execute(self, query, params):
+                return SalesResult(self.rows)
+
+        def invoice(number, document):
+            return {
+                "invoice_number": number, "invoice_date": date(2026, 1, 1), "customer_name": "Customer",
+                "customer_gst": None, "subtotal": "1.00", "gst_total": "0.05", "total": "1.05",
+                "amount_received": "0", "collection_status": "UNPAID", "reference": None,
+                "document_data": document, "status": "POSTED", "cancelled_at": None,
+            }
+
+        db = SalesDb([
+            invoice("intra", {"seller": {"gst_number": "33GST", "store": {"state_code": "29"}},
+                              "place_of_supply": "29", "interstate": False,
+                              "lines": [{"cgst": "0.03", "sgst": "0.02", "igst": "0"}]}),
+            invoice("inter", {"seller": {"gst_number": "29GST", "store": {"state_code": "33"}},
+                              "place_of_supply": "29", "interstate": True,
+                              "lines": [{"cgst": "0", "sgst": "0", "igst": "0.05"}]}),
+            invoice("legacy", {"seller": {"gst_number": "29GST"}, "place_of_supply": "29"}),
+        ])
+        service = object.__new__(BillingService)
+        service.db = db
+        service._ensure_tables = lambda: None
+        service._resolve_company_id = lambda company: "company"
+        with patch("app.services.billing_service.allowed_stores", return_value=None):
+            rows = {row["invoice_number"]: row for row in csv.DictReader(
+                StringIO(service.export_sales_register_csv(None, all_time=True)))}
+        self.assertEqual((rows["intra"]["supply_type"], rows["intra"]["cgst"], rows["intra"]["sgst"]),
+                         ("INTRA_STATE", "0.03", "0.02"))
+        self.assertEqual((rows["inter"]["supply_type"], rows["inter"]["igst"]),
+                         ("INTER_STATE_OR_UNKNOWN", "0.05"))
+        self.assertEqual((rows["legacy"]["supply_type"], rows["legacy"]["cgst"], rows["legacy"]["sgst"]),
+                         ("INTRA_STATE", "0.03", "0.02"))
+
+    def test_sales_register_rejects_incomplete_or_inconsistent_tax_components(self):
+        class SalesResult(Result):
+            def scalar_one_or_none(self):
+                return "33GST"
+
+        class SalesDb(FakeDb):
+            def execute(self, query, params):
+                return SalesResult(self.rows)
+
+        service = object.__new__(BillingService)
+        service._ensure_tables = lambda: None
+        service._resolve_company_id = lambda company: "company"
+        row = {
+            "invoice_number": "INV-1", "invoice_date": date(2026, 1, 1), "customer_name": "Customer",
+            "customer_gst": None, "subtotal": "100", "gst_total": "18", "total": "118",
+            "amount_received": "0", "collection_status": "UNPAID", "reference": None,
+            "status": "POSTED", "cancelled_at": None,
+        }
+        cases = [
+            [{"cgst": "9", "sgst": "8", "igst": "0"}],
+            [{"cgst": "9", "sgst": "9"}],
+            [{"cgst": "9", "sgst": "9", "igst": "NaN"}],
+            [{"cgst": "-1", "sgst": "19", "igst": "0"}],
+            [{"cgst": "9.001", "sgst": "8.999", "igst": "0"}],
+            [{"cgst": "9", "sgst": "9", "igst": "0"}, {"description": "Incomplete line"}],
+            {},
+            ["not a line"],
+        ]
+        with patch("app.services.billing_service.allowed_stores", return_value=None):
+            for lines in cases:
+                service.db = SalesDb([{**row, "document_data": {"interstate": False, "lines": lines}}])
+                with self.subTest(lines=lines):
+                    with self.assertRaises(HTTPException) as error:
+                        service.export_sales_register_csv(None, all_time=True)
+                    self.assertEqual(error.exception.status_code, 422)
+                    self.assertIn("INV-1", error.exception.detail)
+            service.db = SalesDb([{**row, "document_data": {
+                "interstate": False, "lines": [{"description": "Legacy line"}]}}])
+            [legacy] = list(csv.DictReader(StringIO(service.export_sales_register_csv(None, all_time=True))))
+            self.assertEqual((legacy["cgst"], legacy["sgst"], legacy["igst"]), ("9.00", "9.00", "0.00"))
 
     def test_sales_register_route_forwards_optional_filters(self):
         app = FastAPI()

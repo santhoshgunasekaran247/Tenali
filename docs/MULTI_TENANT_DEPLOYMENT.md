@@ -102,7 +102,7 @@ cannot access another workspace or any operational API, even with the same email
 
 Owners/admins open **Online Orders**, listed first under **Operations**, at
 `/portal/checkout`. It opens **Manage orders**, with **COD settlements** and
-**Enquiries** alongside it. Provider configuration is a separate **Admin → Payments
+**Enquiries** alongside it. Provider configuration is a separate **Admin â†’ Payments
 & Delivery Setup** menu at `/portal/checkout-setup`; it is not an orders tab.
 Both pages retain administrator-only access. The guided setup covers account/KYC links, API keys, webhook delivery,
 pickup configuration, testing and the separate storefront visibility switch.
@@ -127,6 +127,152 @@ its API-user credentials before booking. Credentials
 are encrypted with Fernet using a server-only `TENALI_CREDENTIAL_KEY`, bound to the
 company, never returned by settings APIs, and snapshotted per order. Do not log request
 bodies for provider settings or authentication. Use HTTPS even for administrator setup.
+
+Availability and cart quotes read checkout policy through the tenant-scoped
+session without selecting the settings credential column. Order creation
+passes only policy fields to cart pricing, while retaining its single
+privileged settings snapshot for provider operations. Quotes still require
+shopper authentication and reject disabled checkout. This only removes
+unnecessary credential reads: order creation, payments, shipping and settings
+administration still need privileged or snapshotted credentials. Ordinary
+order lifecycle reads select public order fields and the shopper ID, not the
+order credential snapshot. Payment confirmation and reconciliation fetch the
+tenant/order credential snapshot through a separate identity session, then
+recheck it after taking the period and order locks; shopper ownership is also
+rechecked. The identity transaction must use READ COMMITTED, or payment
+verification fails closed. Webhooks bind the credential snapshot used for their
+signature to the later payment verification.
+Shipment creation and recovery read the order snapshot through the identity
+session after locking the scoped order; they require READ COMMITTED identity
+isolation. Booking still writes an encrypted snapshot through the scoped
+transaction before contacting Shiprocket. Release and tracking do not select
+order credentials. Tracking rejects changed workspace credentials and only
+updates an unchanged provider/shipment association; it holds a shared lock on
+the settings row through its order updates, so concurrent settings saves wait.
+
+An in-flight shipment submission holds a database advisory lock across the
+pending-state commit and provider call. Concurrent booking, recovery or release
+for that order returns 409. This does not guarantee external exactly-once
+delivery after a process or database connection fails, or against direct
+database writers: staff must still confirm the provider's state before release
+or retry. Deployments must keep the identity database session connected for the
+duration of a submission.
+
+Both sessions still use the shared
+connection and application-set tenant identity; this is not database-verified
+reviewer authentication or a separate least-privilege connection.
+
+Migration `087_checkout_history_privacy` removes runtime SELECT on order
+credentials and on the raw JSON payloads in deletion archives and audit events.
+It preserves order writes and grants SELECT on the other existing columns.
+Tenant audit reports use `tenali_visible_audit_events`; the corresponding
+`tenali_visible_deleted_records` view exposes tenant-scoped archive metadata and
+sanitized payloads. Checkout/order history is limited to an allowlist of
+non-secret status and provider metadata; other history recursively omits keys
+named `credentials`. The raw historical and future payloads remain intact in
+the original tables for privileged recovery and accounting fences. This does
+not sanitize copies placed under other names or in other tables, or audit custom
+views, functions or subsequent grants that could expose those copies.
+
+Apply the migration and updated application together. The migration fails
+transactionally if runtime role attributes, role membership, grants or table
+ownership differ from its expected baseline, or an effective sensitive-column
+SELECT remains (including through PUBLIC). Investigate such custom grants
+before deployment; do not bypass the checks. New columns added later need
+explicit runtime SELECT grants. Downgrading to `086_legacy_return_fence`
+restores the original broad SELECT permissions and re-exposes archived and audit
+payloads to the runtime role; deploy the compatible application and treat that
+rollback as a loss of this protection.
+
+These role-level restrictions alone are not a protected authentication
+boundary: the shared application login can `RESET ROLE`, and tenant context
+settings can be forged by a caller with SQL access. The experimental restricted
+connection and reviewer proof below address only the explicitly listed gates.
+
+Migration `088_reviewer_session_proof` alone adds an **unwired proof primitive**,
+not an authentication rollout. At revision 088, reviewer checks and tenant
+settings remain forgeable. Revision 089 connects specific reviewer gates as
+described below; neither revision completes authentication for every path.
+
+The primitive verifies an HMAC derived from the staff cookie against active
+`tenant_sessions`, user, company and owner/admin membership. The message binds
+the proof to the tenant, reviewer, transaction ID, database backend and backend
+and server start times. It stores neither cookie nor proof. Successful
+verification holds shared locks on the membership, user, company and session
+until that transaction ends, serializing revocation and role changes. It
+rechecks expiry on each invocation. A future approval must verify immediately
+before its protected write in the same READ COMMITTED transaction, enforce the
+verified tenant and reviewer in the database, and avoid caching the result.
+Long transactions can delay logout and team changes.
+
+The test-only limited login has no inheritance, owns no objects, has no extra
+role memberships, and can assume only `tenali_runtime`; `RESET ROLE` returns to
+that limited login, not the privileged identity login. The verifier rejects the
+shared privileged login, unexpected role memberships, access to identity tables
+or the private proof schema, public-schema CREATE, unsafe isolation, and
+parameter-logging settings. It also checks the authenticated backend identity,
+not only mutable session authorization.
+
+The helper requires SQLAlchemy parameter hiding and either loopback connections
+or psycopg TLS with `sslmode=verify-full`. It refuses to generate a proof unless
+PostgreSQL reports `log_parameter_max_length=0`,
+`log_parameter_max_length_on_error=0`, pgaudit parameter logging off, and any
+loaded auto_explain parameter logging disabled. Operators must additionally
+prevent SQL bind, cookie, hash and proof capture by proxies, extensions,
+application instrumentation, exception-local capture and other logs; the
+preflight cannot detect arbitrary custom loggers, security-definer functions or
+grants. Existing sign-in queries also use the replayable session hash and must
+be covered by that logging policy. Do not send proof values as SQL literals.
+Deployment needs a separately reviewed connection/provisioning design and
+end-to-end authorization for every staff, public, shopper, webhook and AI path.
+
+An optional, default-off application connection safeguard is available with
+`TENALI_PROTECTED_DATABASE_PARAMETERS=true`. It hides SQLAlchemy parameters
+and checks the PostgreSQL logging settings and verified transport before each
+application-engine statement; unsafe settings fail closed. Configure the
+identity login's logging settings before enabling it. For example, managed
+Supabase may also require the administrator to set
+`auto_explain.log_parameter_max_length=0` for that login. Remote connections
+require psycopg, `sslmode=verify-full` and a trusted server CA. The checks add
+a database round trip per statement. They cannot detect custom database,
+proxy or application logging, and do not cover direct DBAPI calls or other
+engines. Never put secrets in SQL literals or error messages. These checks do
+not provide a separate restricted login, authenticate reviewers, or enable
+accounting. Leave the option off until the complete deployment and external
+logging policy have been reviewed.
+
+The API uses one database login (`DATABASE_URL`). Tenant requests run under
+`SET LOCAL ROLE tenali_runtime` with `app.tenant_id` and `app.actor_user_id`
+set for the transaction, so row-level security still separates tenants.
+Reviewer authority is decided by the API: the signed-in session and an
+owner/admin role. Since revision 110, the database review gate
+(`tenali_reviewer_gate_proof`) only confirms that the reviewer is the
+transaction's actor in the current, active tenant; callers keep their
+owner/admin membership checks. The earlier separate scoped login and
+per-transaction session proof (revisions 088/089) are no longer used, and
+`TENALI_SCOPED_DATABASE_URL` is ignored. Ledger integrity rules (balanced
+vouchers, posted-entry immutability, period locks) are unchanged.
+Revision 090 adds separate database functions for explicitly allowlisted,
+disposable test tenants; these require an owner/admin reviewer, explicit
+confirmation, unused mapped ledgers and no corresponding document history. The
+experimental general-ledger API exposes these only when
+`TENALI_SERVICE_GL_POLICY_TEST_ENABLED=true` and the tenant appears in
+`TENALI_SERVICE_GL_POLICY_TEST_COMPANY_IDS`. Their activation is irreversible
+and can block unsupported sales or purchases.
+
+Revision 089 refuses downgrade because removing the reviewer-proof requirement
+would silently restore forgeable reviewer gates. It does not activate ledger
+features. Back up the schema before applying it, and treat recovery as a
+reviewed restore rather than an automatic downgrade.
+Revision 090 likewise refuses downgrade: removing its approval functions would
+not undo any policies already activated through them.
+
+Downgrading 088 to 087 removes only this unused primitive and its session lookup
+index; it does not change sign-in or restore protection to existing reviewer
+checks. Creating the index takes a lock on session writes during migration. The
+function owner must be able to read the current backend's start time; otherwise
+proof setup fails closed. Do not apply or roll back configured databases without
+a separate deployment decision.
 
 On later saves, leave credential fields blank to keep their saved values. Switching
 to self-shipping retains saved credentials for existing orders. Replace the Razorpay key ID and
@@ -537,7 +683,7 @@ tier). Set `TENALI_IMAGE_AI=1` only on a server with at least 2 GB. When off, di
 images use classic trimming, fitting, tone and sharpening (about 0.4 s, no model
 loads; OpenCV is never imported).
 
-Saved product photos can be re-processed from **Product Inventory → edit product → Fix
+Saved product photos can be re-processed from **Product Inventory â†’ edit product â†’ Fix
 images with AI**. The original upload is reused when Tenali kept one; the new display image
 replaces the old one on the product immediately. Only photos uploaded to Tenali can be fixed
 (external image links must be uploaded as files first). With `TENALI_IMAGE_AI` off the same
@@ -747,8 +893,8 @@ requests and needs no database migration.
 Bulk templates use English image-background colour names (existing hexadecimal values remain accepted).
 Brand/category workbooks support `image_url` and `image_file`; product workbooks additionally support
 `brand_image_url`, `brand_image_file`, `category_image_url` and `category_image_file`. File imports use
-`manifest.xlsx` plus `images/` in a ZIP. Recommended square images are 1000×1000 pixels for products,
-600×600 for logos and 800×800 for categories, in PNG/JPEG/WebP under 1 MiB. Photos fit without stretching;
+`manifest.xlsx` plus `images/` in a ZIP. Recommended square images are 1000Ã—1000 pixels for products,
+600Ã—600 for logos and 800Ã—800 for categories, in PNG/JPEG/WebP under 1 MiB. Photos fit without stretching;
 white padding replaces blurred duplicated backdrops when a product cannot be isolated.
 Saved-import progress shows successes, failures and remaining rows; retry only failed rows.
 Older API workers without summary counts use completed-result headers to recover actual totals;
@@ -794,7 +940,7 @@ No tenant master or product is modified by this display-only fallback.
 Storefront Design groups and nested sections start collapsed, with consistent sans-serif controls.
 Each image field shows recommended pixels and an optional crop/preview dialog with editable output
 dimensions, zoom and position. Reopening a crop uses the current image's actual pixels rather than
-resetting to the recommendation. Logos offer both 600×600 square and 1200×300 wide presets; custom
+resetting to the recommendation. Logos offer both 600Ã—600 square and 1200Ã—300 wide presets; custom
 dimensions remain available. Header settings also offer Original, Square and Circle logo shapes,
 persisted separately as `storefront_content.display.logo_shape`. Original preserves existing layouts;
 Square/Circle fit the complete image without stretching and agree with desktop/mobile previews.
@@ -897,7 +1043,7 @@ quote or serviceability guarantee. Operators must confirm their supported delive
 areas and shipping costs before enabling checkout. A quote must be reviewed before
 creating the Razorpay order; changed totals are rejected. Quote-only or unpriced items
 and unavailable stock cannot be purchased.
-In **Inventory → Edit Product**, set **Minimum online order quantity** (default 1).
+In **Inventory â†’ Edit Product**, set **Minimum online order quantity** (default 1).
 Migration 019 adds this setting to existing products without changing their minimum
 from 1. The setting is an integer from 1 to 100 and applies separately to each selected
 variant, not a sum across sizes/colours. Product quantity starts at this minimum;
@@ -1101,7 +1247,7 @@ though they were created by Tenali.
 1. Sign in to the existing SourcedBySru workspace on `https://tenali.biz`.
 2. Open **Storefront Domains**, enter `sourcedbysru.in` (without a scheme, path,
    `www.` or `api.` prefix), and click **Add domain**.
-3. Open GoDaddy **Domain Portfolio → sourcedbysru.in → DNS → DNS Records**.
+3. Open GoDaddy **Domain Portfolio â†’ sourcedbysru.in â†’ DNS â†’ DNS Records**.
    If its nameservers point to another DNS host, edit records there instead.
 4. Copy the exact values from Tenali into GoDaddy:
 
@@ -1185,6 +1331,13 @@ only public catalogue fields through the existing catalogue service and public
 tenant scope. Every visitor receives the same initial public text, links and metadata;
 the existing React app replaces that initial content when JavaScript starts. There
 is no bot-only response or change to staff/shopper permissions. No migration is needed.
+
+Host, domain and published-policy lookups retain their identity session; tenant
+catalogue and sitemap queries use a separate, short-lived scoped session after
+the identity session closes. They use the same connection pool and database
+login, and the reads are not one transaction snapshot. This does not prevent
+`RESET ROLE`, authenticate the database tenant or reviewer, or make accounting
+review trusted.
 
 Implemented:
 
@@ -1277,6 +1430,10 @@ Quotations remain ordered by creation time. Changing a filter resets its page.
 Billing's Sales Register export uses the visible invoice date, collection status
 and history-store filters, including all-time when selected, and only accessible
 stores. Reports and other callers retain the sales-register date defaults.
+The register uses the invoice snapshot's interstate flag and line tax amounts
+when available. Older snapshots without those fields use state-based
+classification and an estimated half-up split of the total tax; that fallback
+cannot reconstruct historical line-level rounding.
 
 Deploy both API and web changes for these improvements; no migration is required.
 From `api`, run `python -m unittest discover -s tests -p test_tenant_concurrency.py`.
@@ -1315,7 +1472,7 @@ invoice stays in the GST series as CANCELLED (stock back to the billing store, P
 stamped CANCELLED); a cancelled bill removes its received stock. Payments are not
 deleted: each active receipt or bill payment is reversed through the ledger
 (`reverse_payments=true`; requires owner/admin or the Accounts module) and a
-PENDING row is added to `refund_settlements` (migration 039) — `PAY_CUSTOMER` for
+PENDING row is added to `refund_settlements` (migration 039) â€” `PAY_CUSTOMER` for
 invoices, `RECEIVE_VENDOR` for bills.
 
 **Refund Settlements** (`/portal/settlements/refunds`, Settlements module;
@@ -1330,10 +1487,26 @@ customer/vendor refunds. These balances cover all dates, not the reporting perio
 collections follow the selected store and accessible-store scope, while borrowing
 and refunds are workspace-wide.
 
+New collection submissions keep an atomic retry record. Repeating the same
+request and submission key returns the existing receipt without another money
+movement; changing the request or retrying a reversed or inconsistent receipt
+returns a conflict. Receipts created before this retry record existed still
+reject duplicate keys. Experimental ledger-linked service invoice collections
+remain restricted to explicitly allowlisted test tenants; see
+[service-invoice ledger integration](SALES_GL_PLANNING.md).
+
+New purchase-payment submissions also retain an atomic retry record. Identical
+retries return the original purchase response only while the matching payment
+and its single cash movement remain intact and unreversed. Changed requests or
+inconsistent/reversed payments conflict; older payments without retry records
+still reject duplicate keys. Payments on ledger-linked service purchases
+remain restricted to explicitly allowlisted test tenants; see
+[service purchase ledger integration](PURCHASE_GL_SERVICE.md).
+
 Migration `038_transaction_deletions` adds a database guard. Deleting from ledger
 tables outside a reviewed deletion batch raises an error, and every deleted row is
 archived in `deleted_records` with a `transaction_deletions` history entry, shown
-under Company Setup → Deleted transactions. Run `alembic upgrade head` before
+under Company Setup â†’ Deleted transactions. Run `alembic upgrade head` before
 deploying the API. Tests: `python -m unittest test_transaction_deletion` (API, needs
 `TENALI_TEST_DB=1`) and `node --test tests/deletions.test.cjs` (web).
 
@@ -1346,7 +1519,7 @@ confirm goods receipt and pay the vendor after a purchase; reopen, correct and
 lock again when a date falls in a closed period. Rules live in
 `web/src/features/workflowGuide.ts`. Results with no matching rule show nothing.
 
-Owners and admins can turn it on or off for the workspace in Company Setup →
+Owners and admins can turn it on or off for the workspace in Company Setup â†’
 Operations Portal. The setting is stored in `companies.workflow_guidance_enabled`,
 default on, added by migration `040_workflow_guidance`. Tests:
 `node --test tests/workflow-guide.test.cjs` (web) and
@@ -1354,7 +1527,7 @@ default on, added by migration `040_workflow_guidance`. Tests:
 
 The Portal "Single-Person Workflow" checklist covers day, month and year close. This
 includes the stock check, refund settlement, GST registers, the period lock under
-Accounts → Period Close / Lock, and the reopen → correct → lock-again cycle. A
+Accounts â†’ Period Close / Lock, and the reopen â†’ correct â†’ lock-again cycle. A
 locked period blocks posting, cancelling, deleting and settling entries dated inside it.
 
 ## Verification and release gates
@@ -1421,6 +1594,9 @@ within that workspace. Signup/password changes are available; verified-email onb
 and email-based password recovery are not implemented for shoppers or staff yet.
 Platform administrator MFA/recovery and automated refunds also remain production
 hardening requirements.
+
+Backup recovery: see [accounting verification status](ACCOUNTING_VERIFICATION_STATUS.md) for the
+disposable-cluster dump/restore drill and what it does not prove about hosted backups.
 
 Run focused account/provider checks with `PYTHONPATH` including `api` and `api/tests`:
 `python -m unittest test_tenancy test_shopper_checkout`. Database tests require

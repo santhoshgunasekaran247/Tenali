@@ -32,6 +32,7 @@ function mount(page, extra) {
     "../components/Notifications": { FloatingAlert: () => null },
     "../components/PortalHomeLink": { PortalHomeLink: () => null },
     "../components/GstReconciliation": { GstReconciliation: () => null },
+    "../components/AuditorPack": { AuditorPack: () => null },
     ...extra,
   };
   const source = readFileSync(path.join(__dirname, "..", "src", "pages", `${page}.tsx`), "utf8");
@@ -50,6 +51,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 test("reports request full filtered transaction and journal exports", async () => {
   const calls = [];
   const api = {
+    company: async () => ({ gst_registered: true }),
     exportAccountTransactionsCsv: filters => { calls.push(["transactions", filters]); return Promise.resolve(new Blob()); },
     exportAccountJournalCsv: filters => { calls.push(["journal", filters]); return Promise.resolve(new Blob()); },
   };
@@ -65,6 +67,18 @@ test("reports request full filtered transaction and journal exports", async () =
     assert.match(filters.from_date, /^\d{4}-\d{2}-01$/);
     assert.match(filters.to_date, /^\d{4}-\d{2}-\d{2}$/);
   }
+});
+
+test("GST reconciliation is replaced with plain guidance for an unregistered company", async () => {
+  const render = mount("ReportsPage", {
+    "../api": { api: { company: async () => ({ gst_registered: false }) } },
+    "../components/GstReconciliation": { GstReconciliation: () => ({ type: "gst-reconciliation" }) },
+  });
+  render();
+  await flush();
+  const tree = render();
+  assert.ok(JSON.stringify(tree).includes("This company is not GST registered"));
+  assert.ok(!nodes(tree).some(node => node.type === "gst-reconciliation"));
 });
 
 test("audit navigation carries date filters, resets cursors and ignores stale pages", async () => {

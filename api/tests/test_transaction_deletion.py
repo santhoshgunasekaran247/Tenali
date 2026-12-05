@@ -89,7 +89,8 @@ class TransactionDeletionTests(unittest.TestCase):
             where deletion_id=:id group by entity_type"""), {"id": result["deletion_id"]}).all())
         self.assertEqual(archived["purchases"], 1)
         self.assertEqual(archived["purchase_payments"], 1)
-        line_items = self.db.execute(self.text("""select payload->'line_items' from deleted_records
+        # Runtime can no longer read the raw archive payload (revision 087); the redacting view keeps line items.
+        line_items = self.db.execute(self.text("""select payload->'line_items' from tenali_visible_deleted_records
             where deletion_id=:id and entity_type='purchases'"""), {"id": result["deletion_id"]}).scalar_one()
         self.assertEqual(line_items[0]["product_id"], self.product)
         self.assertEqual(self.service.history()["items"][0]["reason"], "Entered by mistake")

@@ -76,7 +76,7 @@ class HistoricalAgingTests(unittest.TestCase):
                 inventory.adjust_stock(product_id,adjustment)
                 self.assertEqual(inventory.detail(product_id)["stock_qty"],10)
                 purchases=PurchasesService(db)
-                purchase_data=dict(vendor_party_id=party,idempotency_key=str(uuid4()),lines=[dict(product_id=product_id,description="selected",hsn="8516",quantity=2,rate=80)])
+                purchase_data=dict(vendor_party_id=party,bill_number="SUP-COMPLETION-1",idempotency_key=str(uuid4()),lines=[dict(product_id=product_id,description="selected",hsn="8516",quantity=2,rate=80)])
                 purchase=purchases.create_purchase(company,PurchaseCreate(**purchase_data))
                 replay=purchases.create_purchase(company,PurchaseCreate(**purchase_data))
                 self.assertEqual(str(purchase["id"]),str(replay["id"]))
@@ -147,11 +147,11 @@ class HistoricalAgingTests(unittest.TestCase):
                 receivable = ar.list_receivables(company)["items"][0]
                 collection = ar.collect_receivable(str(receivable["id"]), company, ReceivablePaymentCreate(amount=80, account_id=account["id"], payment_mode="bank",
                     idempotency_key=str(uuid4()), payment_date=date(2026, 10, 5)))
-                purchase = ap.create_purchase(company, PurchaseCreate(vendor_party_id=party, purchase_date=date(2026, 9, 10), subtotal=100, total=100,
+                purchase = ap.create_purchase(company, PurchaseCreate(bill_number="SUP-C-150", vendor_party_id=party, purchase_date=date(2026, 9, 10), subtotal=100, total=100,
                     amount_paid=20, account_id=account["id"], payment_mode="bank"))
                 ap.add_purchase_payment(str(purchase["id"]), company, PurchasePaymentCreate(amount=80, account_id=account["id"], payment_mode="bank",
                     idempotency_key=str(uuid4()), payment_date=date(2026, 10, 5)))
-                ap.create_purchase(company, PurchaseCreate(vendor_party_id=party, purchase_date=date(2026, 11, 1), subtotal=500, total=500))
+                ap.create_purchase(company, PurchaseCreate(bill_number="SUP-C-154", vendor_party_id=party, purchase_date=date(2026, 11, 1), subtotal=500, total=500))
                 rows = lambda content: list(csv.DictReader(StringIO(content)))
                 self.assertEqual(float(rows(ar.export_ar_aging_csv(company, "2026-09-30"))[0]["balance_amount"]), 80)
                 self.assertEqual(float(rows(ap.export_ap_aging_csv(company, "2026-09-30"))[0]["balance_amount"]), 80)

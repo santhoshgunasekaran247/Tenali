@@ -59,7 +59,7 @@ export function StockCheckPanel({ rows, missingSources, busy, onOpen, onAttribut
         return <article className="stock-evidence" key={item.id}>
           <h3>{item.product_name}{item.variant_name ? ` - ${item.variant_name}` : ""}</h3>
           <p>{item.store_code} / {item.created_at.slice(0, 10)} / {item.movement_type.split("_").join(" ")} / Qty {Number(item.quantity)}</p>
-          <label>External document number<input aria-label={`External document ${item.id}`} maxLength={200} value={form.reference} placeholder="Actual vendor bill or invoice number"
+          <label>External document number<input aria-label={`External document ${item.id}`} maxLength={200} value={form.reference} placeholder="Actual supplier bill or invoice number"
             onChange={event => setSourceForm(previous => ({...previous, [item.id]: {...form, reference: event.target.value}}))} /></label>
           <label>Where is the evidence?<input aria-label={`Source notes ${item.id}`} maxLength={1000} value={form.notes} placeholder="Where the original document is filed"
             onChange={event => setSourceForm(previous => ({...previous, [item.id]: {...form, notes: event.target.value}}))} /></label>

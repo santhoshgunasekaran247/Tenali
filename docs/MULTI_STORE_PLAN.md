@@ -396,7 +396,7 @@ Frontend
 | Shopper declines location sharing | Availability is sorted by pincode centroid; if no pincode, shops are listed unsorted with availability bands. |
 | WhatsApp enquiry converted to an offline sale | Staff "Convert" creates a Billing draft with the product/qty and links `enquiry.invoice_id`; stock moves only when the invoice posts. |
 | Inclusive price with a GST rate change | Rate comes from the HSN master at posting time; the shelf price stays the same and the taxable value changes. The snapshot records both. |
-| Vendor bill where the vendor's number already exists for that vendor | Warn (not block) on duplicate `(vendor, bill_number)` — real vendors occasionally reuse numbers across years; the internal `PUR-` voucher stays unique. |
+| Vendor bill where the vendor's number already exists | Block when the vendor's immutable contact ID, nonblank bill number and total all match an existing purchase in the tenant, including cancelled purchases. Bill-number case and surrounding spaces are ignored. This is an application-level check, not a direct-SQL constraint. |
 | Store with its own GSTIN sells to a customer in the store's state while the company is registered elsewhere | Tax split uses the store's state; registers per GSTIN. |
 | Default store deactivated | Refused; set another default first. |
 | Online store's fulfilment store deactivated | Refused while any online store points to it. |

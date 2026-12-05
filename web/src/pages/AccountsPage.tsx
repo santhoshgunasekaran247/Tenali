@@ -4,16 +4,22 @@ import { FloatingAlert } from "../components/Notifications";
 import { useDraftState } from "../features/drafts";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { testGstCollectionsEnabled } from "../features/generalLedger";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { DeleteTransactionDialog } from "../components/DeleteTransactionDialog";
 import { useAuth } from "../features/auth";
 import { canDeleteTransactions } from "../features/deletions";
+import { accountCashSides, isOwnCashBankAccount } from "../features/accountCashView";
+import { CASH_BOOKS_OFF_NOTE, useCashTransactionStatus, validateCashTransaction } from "../features/cashLedger";
+import { StoreSelect, useStores } from "../features/stores";
+import { ACCOUNT_KINDS, channelLabel, channelOf, kindOf, ledgerGroupLabel } from "../features/moneyAccounts";
 import type {
   Account,
   AccountCreateInput,
   AccountTallyResponse,
   AuditJournalBucket,
   AuditJournalEntry,
+  AuditJournalPeriod,
   AccountTransaction,
   AccountTransactionCreateInput,
   AccountUpdateInput,
@@ -23,10 +29,13 @@ import type {
 type FormState = {
   nickname: string;
   account_type: string;
+  kind: string;
+  store_id: string;
   holder_name: string;
   phone: string;
   email: string;
   opening_balance: string;
+  is_company_account: boolean;
 };
 
 type TransactionFormState = {
@@ -41,7 +50,7 @@ type TransactionFormState = {
 };
 
 type JournalFilterState = {
-  period: "daily" | "weekly" | "monthly" | "yearly";
+  period: AuditJournalPeriod;
   from_date: string;
   to_date: string;
   category: string;
@@ -65,10 +74,13 @@ type PeriodLockFormState = {
 const EMPTY_FORM: FormState = {
   nickname: "",
   account_type: "bank",
+  kind: "store_cash",
+  store_id: "",
   holder_name: "",
   phone: "",
   email: "",
   opening_balance: "0",
+  is_company_account: false,
 };
 
 const EMPTY_TX_FORM: TransactionFormState = {
@@ -104,13 +116,25 @@ const DEFAULT_PERIOD_LOCK_FORM: PeriodLockFormState = {
   reason: "",
 };
 
+function lastCompletedFinancialYearDates(today = new Date()): { period_start: string; period_end: string } {
+  const endYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
+  const startYear = endYear - 1;
+  return {
+    period_start: `${startYear}-04-01`,
+    period_end: `${endYear}-03-31`,
+  };
+}
+
 function formatMoney(value: number): string {
   return value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function getTransactionStatus(
-  tx: Pick<AccountTransaction, "reversal_of_transaction_id" | "is_reversed">
+  tx: Pick<AccountTransaction, "reversal_of_transaction_id" | "is_reversed" | "is_pending_refund">
 ): { label: string; className: string } {
+  if (tx.is_pending_refund) {
+    return { label: "Refund pending — no cash movement", className: "ops-status-badge reversal" };
+  }
   if (tx.reversal_of_transaction_id) {
     return { label: "Reversal", className: "ops-status-badge reversal" };
   }
@@ -127,6 +151,7 @@ export function AccountsPage() {
   const [txForm, setTxForm] = useDraftState<TransactionFormState>("AccountsPage.txForm", EMPTY_TX_FORM);
   const [txFilters, setTxFilters] = useState<TransactionFilterState>(DEFAULT_TX_FILTERS);
   const [appliedTxFilters, setAppliedTxFilters] = useState<TransactionFilterState>(DEFAULT_TX_FILTERS);
+  const [cashView, setCashView] = useState(false);
   const [txPageSize, setTxPageSize] = useState(25);
   const [txCursors, setTxCursors] = useState<Array<string | null>>([null]);
   const [txPage, setTxPage] = useState(0);
@@ -154,12 +179,25 @@ export function AccountsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { user } = useAuth();
+  const cashLedger = useCashTransactionStatus(user);
+  const [counterpartId, setCounterpartId] = useState("");
+  const cashAdministrator = user?.role === "owner" || user?.role === "admin";
+  const oneSidedTransaction = !!txForm.from_account_id !== !!txForm.to_account_id;
   const canDelete = canDeleteTransactions(user?.role);
   const [deleteTarget, setDeleteTarget] = useState<AccountTransaction | null>(null);
   const [deletedMessage, setDeletedMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [txSaving, setTxSaving] = useState(false);
   const [lockSaving, setLockSaving] = useState(false);
+  const { stores } = useStores();
+  const storeOptions = stores.filter(store => store.is_active);
+  const selectedKind = ACCOUNT_KINDS.find(option => option.value === form.kind) || ACCOUNT_KINDS[0];
+  useEffect(() => {
+    if (selectedKind.atStore && !form.store_id && storeOptions.length) {
+      const fallback = storeOptions.find(store => store.is_default) || storeOptions[0];
+      setForm(prev => ({ ...prev, store_id: fallback.id }));
+    }
+  }, [selectedKind.atStore, form.store_id, storeOptions.length]);
 
   const loadJournal = async () => {
     const version = ++journalLoadVersion.current;
@@ -193,6 +231,11 @@ export function AccountsPage() {
     () => accounts.map((account) => ({ value: account.id, label: account.nickname })),
     [accounts]
   );
+  const bankAccounts = accounts.filter(account => account.is_active && !account.party_id
+    && ["bank", "other"].includes(channelOf(account)));
+  const cashViewAccount = accounts.find(account => account.id === appliedTxFilters.account_id);
+  const canShowCashView = !loading && !error && isOwnCashBankAccount(cashViewAccount);
+  const showCashView = cashView && canShowCashView;
 
   const load = async () => {
     const version = ++loadVersion.current;
@@ -246,21 +289,38 @@ export function AccountsPage() {
     setError(null);
 
     try {
+      const kind = ACCOUNT_KINDS.find(option => option.value === form.kind) || ACCOUNT_KINDS[0];
+      if (kind.atStore && !form.store_id) throw new Error("Choose which store uses this account.");
       const payload: AccountCreateInput = {
         nickname: form.nickname.trim(),
-        account_type: form.account_type.trim(),
+        account_type: kind.channel === "cash" ? "cash" : "bank",
+        payment_channel: kind.channel,
+        store_id: kind.atStore ? form.store_id : null,
         holder_name: form.holder_name || undefined,
         phone: form.phone || undefined,
         email: form.email || undefined,
         opening_balance: Number(form.opening_balance || 0),
       };
+      if (!editingId && cashLedger.enabled && cashAdministrator
+        && import.meta.env.VITE_EXPENSE_GL_REVIEW_ENABLED === "true" && form.is_company_account) {
+        if (!["cash", "bank"].includes(payload.account_type) || payload.opening_balance !== 0) {
+          throw new Error("The company expense account must be cash or bank with zero opening balance.");
+        }
+        payload.is_company_account = true;
+      }
 
       if (!payload.nickname || !payload.account_type) {
         throw new Error("Nickname and account type are required.");
       }
 
       if (editingId) {
-        const patch: AccountUpdateInput = payload;
+        const editing = accounts.find(account => account.id === editingId);
+        const patch: AccountUpdateInput = { ...payload };
+        if (editing && Number(editing.opening_balance) === payload.opening_balance) delete patch.opening_balance;
+        if (editing?.ledger_account_id && channelOf(editing) === kind.channel) {
+          delete patch.payment_channel;
+          delete patch.account_type;
+        }
         await api.updateAccount(editingId, patch);
       } else {
         await api.createAccount(payload);
@@ -280,10 +340,13 @@ export function AccountsPage() {
     setForm({
       nickname: account.nickname,
       account_type: account.account_type,
+      kind: kindOf(account),
+      store_id: account.store_id || "",
       holder_name: account.holder_name || "",
       phone: account.phone || "",
       email: account.email || "",
       opening_balance: String(account.opening_balance ?? 0),
+      is_company_account: account.is_company_account,
     });
   };
 
@@ -299,6 +362,35 @@ export function AccountsPage() {
           : "Unable to deactivate account."
       );
     }
+  };
+
+  const setUpiBank = async (accountId: string, bankId: string) => {
+    setError(null);
+    try {
+      await api.updateAccount(accountId, { deposits_into_account_id: bankId || null });
+      await load();
+    } catch (linkError) {
+      setError(linkError instanceof Error ? linkError.message : "Unable to change where UPI money goes.");
+    }
+  };
+
+  const putCashInBank = (cashId: string) => {
+    const bank = bankAccounts[0];
+    setTxForm(prev => ({ ...prev, from_account_id: cashId, to_account_id: bank?.id || "",
+      description: prev.description || "Shop cash deposited into the bank" }));
+    document.getElementById("account-transaction-form")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const capitalLedger = cashLedger.status?.counterparts.find(row => row.code === "CAPITAL");
+  const ownerMoney = (direction: "in" | "out") => {
+    const bank = bankAccounts[0];
+    setTxForm(prev => ({ ...prev,
+      from_account_id: direction === "out" ? bank?.id || "" : "",
+      to_account_id: direction === "in" ? bank?.id || "" : "",
+      payment_mode: prev.payment_mode || "bank transfer",
+      description: direction === "in" ? "Owner invested more money (capital)" : "Owner took money out for personal use (drawings)" }));
+    setCounterpartId(capitalLedger?.id || "");
+    document.getElementById("account-transaction-form")?.scrollIntoView({ behavior: "smooth" });
   };
 
   const submitTransaction = async (event: FormEvent<HTMLFormElement>) => {
@@ -326,8 +418,12 @@ export function AccountsPage() {
         throw new Error("Select at least one source or destination account.");
       }
 
-      await api.createAccountTransaction(payload);
+      const currentCashStatus = cashLedger.enabled ? await cashLedger.refresh() : null;
+      const cashFields = currentCashStatus
+        ? validateCashTransaction(currentCashStatus, txForm.from_account_id, txForm.to_account_id, counterpartId) : {};
+      await api.createAccountTransaction({ ...payload, ...cashFields });
       setTxForm(EMPTY_TX_FORM);
+      setCounterpartId("");
       await load();
     } catch (saveError) {
       setError(
@@ -392,9 +488,11 @@ export function AccountsPage() {
     })();
   };
 
-  const reverseTransaction = async (transactionId: string) => {
+  const reverseTransaction = async (transaction: AccountTransaction) => {
     const shouldProceed = window.confirm(
-      "This will post a reversal transaction and cannot be edited. Continue?"
+      testGstCollectionsEnabled() && transaction.source_type === "receivable_payment"
+        ? "This records money leaving the original account and cannot be edited. For a GST collection, proceed only when the refund has actually been paid from that account. Continue?"
+        : "This will post a reversal transaction and cannot be edited. Continue?"
     );
     if (!shouldProceed) {
       return;
@@ -402,7 +500,7 @@ export function AccountsPage() {
 
     setError(null);
     try {
-      await api.reverseAccountTransaction(transactionId, {
+      await api.reverseAccountTransaction(transaction.id, {
         notes: "Reversal from accounts page",
       });
       await load();
@@ -452,11 +550,16 @@ export function AccountsPage() {
     <div className="ops-page">
       <section className="ops-hero">
         <PortalHomeLink />
-        <p className="eyebrow">Operations</p>
-        <h1>Accounts</h1>
+        <p className="eyebrow">Accounting</p>
+        <h1>Cash &amp; Bank</h1>
         <p>
-          Manage business accounts and capture account-to-account or cash movement
-          transactions in one place.
+          Your cash, UPI, card and bank accounts. Record money moving between them, or money
+          coming in or going out that has no screen of its own.
+        </p>
+        <p>
+          {!cashLedger.status ? null : cashLedger.status.active
+            ? "Everything recorded here is also written into the books (Accounting → Ledgers)."
+            : "These entries track money only; they are not written into the books."}
         </p>
       </section>
 
@@ -482,20 +585,24 @@ export function AccountsPage() {
             </label>
 
             <label>
-              Account Type
+              What kind of account is this?
               <select
-                value={form.account_type}
+                value={form.kind}
                 onChange={(event) =>
-                  setForm((prev) => ({ ...prev, account_type: event.target.value }))
+                  setForm((prev) => ({ ...prev, kind: event.target.value }))
                 }
               >
-                <option value="bank">Bank</option>
-                <option value="cash">Cash</option>
-                <option value="upi">UPI</option>
-                <option value="card">Card</option>
-                <option value="other">Other</option>
+                {ACCOUNT_KINDS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
+            <p className="ops-copy-note">{selectedKind.help}</p>
+            {selectedKind.atStore
+              ? <StoreSelect label="Which store uses it?" value={form.store_id} stores={storeOptions}
+                  onChange={id => setForm(prev => ({ ...prev, store_id: id }))} />
+              : <p className="ops-copy-note">This account belongs to the company as a whole, not to one store.</p>}
+            {cashLedger.enabled
+              ? <p className="ops-copy-note">The books get a matching ledger for this account automatically,
+                  so every sale, expense and transfer through it is counted without extra setup.</p> : null}
 
             <label>
               Holder Name
@@ -534,6 +641,17 @@ export function AccountsPage() {
               />
             </label>
 
+            {!editingId && cashLedger.enabled && cashAdministrator
+              && import.meta.env.VITE_EXPENSE_GL_REVIEW_ENABLED === "true" ? <>
+                <label className="ops-toggle">
+                  <input type="checkbox" checked={!!form.is_company_account}
+                    onChange={event => setForm(prev => ({ ...prev, is_company_account: event.target.checked }))} />
+                  Designate this as the company account for reviewed expenses
+                </label>
+                <p className="ops-copy-note">Only one company account can be designated. It must be cash or bank
+                  with zero opening balance, and explicitly mapped to an asset ledger before use.</p>
+              </> : null}
+
             <button className="btn" type="submit" disabled={saving}>
               {saving ? "Saving..." : editingId ? "Update Account" : "Create Account"}
             </button>
@@ -564,7 +682,9 @@ export function AccountsPage() {
               <thead>
                 <tr>
                   <th>Nickname</th>
-                  <th>Type</th>
+                  <th>Kind</th>
+                  <th>Store</th>
+                  <th>Ledger in the books</th>
                   <th>Holder</th>
                   <th>Opening</th>
                   <th>Status</th>
@@ -574,17 +694,30 @@ export function AccountsPage() {
               <PaginatedTableBody>
                 {loading ? (
                   <tr>
-                    <td colSpan={6}>Loading...</td>
+                    <td colSpan={8}>Loading...</td>
                   </tr>
                 ) : accounts.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>No accounts found.</td>
+                    <td colSpan={8}>No accounts found.</td>
                   </tr>
                 ) : (
                   accounts.map((account) => (
                     <tr key={account.id}>
                       <td>{account.nickname}</td>
-                      <td>{account.account_type}</td>
+                      <td>{channelLabel(account)}</td>
+                      <td>{account.store_name || (account.party_id ? "-" : "Company")}</td>
+                      <td>{account.ledger_name
+                        ? `${account.ledger_name} (${ledgerGroupLabel(account.ledger_group)})`
+                        : account.party_id ? "Belongs to a person" : "Not linked yet"}
+                        {channelOf(account) === "upi" && !account.party_id && account.is_active ? <label className="ops-copy-note">
+                          <br />UPI money goes into{" "}
+                          <select aria-label={`Bank for ${account.nickname}`} value={account.deposits_into_account_id || ""}
+                            title="Choose the bank if the QR pays straight into it. Choose 'Hold until I confirm' if your UPI provider pays out later (for example next day, minus a fee)."
+                            onChange={event => void setUpiBank(account.id, event.target.value)}>
+                            <option value="">Hold until I confirm the payout (Card &amp; Online Payment Settlements)</option>
+                            {bankAccounts.map(bank => <option key={bank.id} value={bank.id}>{bank.nickname}, straight away</option>)}
+                          </select>
+                        </label> : null}</td>
                       <td>{account.holder_name || "-"}</td>
                       <td>{account.opening_balance.toFixed(2)}</td>
                       <td>{account.is_active ? "Active" : "Inactive"}</td>
@@ -596,6 +729,11 @@ export function AccountsPage() {
                         >
                           Edit
                         </button>
+                        {account.is_active && !account.party_id && channelOf(account) === "cash" && bankAccounts.length ? (
+                          <button className="ops-link-btn" type="button" onClick={() => putCashInBank(account.id)}>
+                            Put cash into bank
+                          </button>
+                        ) : null}
                         {account.is_active ? (
                           <button
                             className="ops-link-btn"
@@ -618,12 +756,19 @@ export function AccountsPage() {
       <section className="ops-grid ops-grid-single">
         <article className="ops-card ops-list-card">
           <div className="ops-card-head">
-            <h2>Account Tally</h2>
+            <h2>Balance of each account</h2>
             <span className="catalog-count">
               {tallyLoading || !tally ? "..." : `${tally.items.length} accounts`}
             </span>
           </div>
 
+          <p className="ops-copy-note">
+            How much should be in each account: starting balance + money in − money out.
+            Money moved between your own accounts counts as money out of one and money in to the other,
+            so the totals here are not sales or expenses.
+            {tally ? ` As of ${tally.as_of}.` : ""}
+            {" "}Only the &quot;to&quot; date in the transaction filter below changes this table.
+          </p>
           <div className="ops-list-tools">
             <span>Opening: {tally ? formatMoney(tally.total_opening_balance) : "0.00"}</span>
             <span>Inflow: {tally ? formatMoney(tally.total_inflow) : "0.00"}</span>
@@ -677,11 +822,31 @@ export function AccountsPage() {
       <section id="period-locks" className="ops-grid ops-grid-single">
         <article className="ops-card ops-list-card">
           <div className="ops-card-head">
-            <h2>Period Close / Lock</h2>
+            <h2>Lock a finished period</h2>
             <span className="catalog-count">{periodLocks.length} active locks</span>
           </div>
+          <p className="ops-copy-note">
+            When a month (or any period) is checked and finished, lock it so nobody can add, change or delete
+            bills, purchases or money entries dated inside it. Reports remain available. For year-end, lock the
+            financial year after review; you do not need to create new ledgers or enter opening balances again.
+            Reopen a period only to fix a real mistake.
+          </p>
 
           <form className="ops-form" onSubmit={submitPeriodLock}>
+            <button
+              className="ops-link-btn"
+              type="button"
+              onClick={() => {
+                const dates = lastCompletedFinancialYearDates();
+                setPeriodLockForm((prev) => ({
+                  ...prev,
+                  ...dates,
+                  reason: `Financial year closed after review (ending 31 March ${dates.period_end.slice(0, 4)})`,
+                }));
+              }}
+            >
+              Fill last completed financial year dates (April–March)
+            </button>
             <label>
               Period Start
               <input
@@ -766,14 +931,34 @@ export function AccountsPage() {
             <h2>Record Transaction</h2>
           </div>
 
-          <form className="ops-form" onSubmit={submitTransaction}>
+          {user?.role !== "viewer" && bankAccounts.length ? <div className="ops-inline-actions" aria-label="Owner money shortcuts">
+            <button className="btn" type="button" onClick={() => ownerMoney("in")}>Owner adds more money (capital)</button>
+            <button className="btn" type="button" onClick={() => ownerMoney("out")}>Owner takes money out</button>
+            <p className="ops-copy-note">These fill the form for you: the money goes into (or out of) your main bank and is recorded
+              against Owner's capital, so it is never counted as sales income or a business expense. Check the amount and save.
+              {cashLedger.status?.active && !capitalLedger ? " Owner's capital ledger was not found; pick it under \"What was this money for?\"." : ""}</p>
+          </div> : null}
+          {cashLedger.enabled ? <div>
+            <p role="status" className="ops-copy-note">{cashLedger.busy ? "Checking whether the books are on..." : cashLedger.status
+              ? cashLedger.status.active
+                ? "To move money between two of your accounts (for example cash drawer to bank), choose both From and To. "
+                  + "For money coming in or going out from outside, choose one account and say what it was for. "
+                  + "Pay suppliers from Purchases, loans from Loans & Borrowings, and shop costs from Expenses."
+                : CASH_BOOKS_OFF_NOTE
+              : "Could not check whether the books are on, so saving is paused. Press Check again."}</p>
+            {cashLedger.error ? <p role="alert">{cashLedger.error}</p> : null}
+            {!cashLedger.status || cashLedger.error ? <button className="btn" type="button" disabled={cashLedger.busy}
+              onClick={() => { void cashLedger.refresh().catch(() => {}); }}>Check again</button> : null}
+          </div> : null}
+          <form className="ops-form" id="account-transaction-form" onSubmit={submitTransaction}>
             <label>
               From Account
               <select
                 value={txForm.from_account_id}
-                onChange={(event) =>
-                  setTxForm((prev) => ({ ...prev, from_account_id: event.target.value }))
-                }
+                onChange={(event) => {
+                  setTxForm((prev) => ({ ...prev, from_account_id: event.target.value }));
+                  setCounterpartId("");
+                }}
               >
                 <option value="">-</option>
                 {accountOptions.map((option) => (
@@ -788,9 +973,10 @@ export function AccountsPage() {
               To Account
               <select
                 value={txForm.to_account_id}
-                onChange={(event) =>
-                  setTxForm((prev) => ({ ...prev, to_account_id: event.target.value }))
-                }
+                onChange={(event) => {
+                  setTxForm((prev) => ({ ...prev, to_account_id: event.target.value }));
+                  setCounterpartId("");
+                }}
               >
                 <option value="">-</option>
                 {accountOptions.map((option) => (
@@ -800,6 +986,22 @@ export function AccountsPage() {
                 ))}
               </select>
             </label>
+
+            {cashLedger.enabled && cashLedger.status?.active && user?.role !== "viewer" ? oneSidedTransaction ? (
+              <label>What was this money for?
+                <select value={counterpartId} onChange={event => setCounterpartId(event.target.value)} required>
+                  <option value="">Choose (for example Rent, Owner's capital, Other income)</option>
+                  {cashLedger.status.counterparts.map(row => <option key={row.id} value={row.id}>
+                    {row.name} ({row.account_type})
+                  </option>)}
+                </select>
+                <span className="ops-copy-note">
+                  Only one account is chosen, so the money came from or went to someone outside the business.
+                  Pick the ledger that describes it; the books record both sides for you.
+                  {cashLedger.status.counterparts.length === 0 ? " No ledgers are available yet; add one in Accounting → Chart of accounts." : ""}
+                </span>
+              </label>
+            ) : <p className="ops-copy-note">Moving money between two of your own accounts needs nothing else.</p> : null}
 
             <label>
               Amount
@@ -866,7 +1068,8 @@ export function AccountsPage() {
               />
             </label>
 
-            <button className="btn" type="submit" disabled={txSaving}>
+            <button className="btn" type="submit" disabled={txSaving ||
+              (cashLedger.enabled && (cashLedger.busy || !cashLedger.status || user?.role === "viewer"))}>
               {txSaving ? "Saving..." : "Save Transaction"}
             </button>
           </form>
@@ -880,6 +1083,7 @@ export function AccountsPage() {
 
           <div className="ops-list-tools">
             <select
+              aria-label="Transaction account"
               value={txFilters.account_id}
               onChange={(event) =>
                 setTxFilters((prev) => ({ ...prev, account_id: event.target.value }))
@@ -936,6 +1140,30 @@ export function AccountsPage() {
           </div>
 
           <p className="ops-copy-note">CSV export includes all transactions matching the applied filters.</p>
+          <label className="ops-toggle">
+            <input
+              type="checkbox"
+              checked={showCashView}
+              disabled={!canShowCashView}
+              onChange={event => setCashView(event.target.checked)}
+              aria-describedby="account-cash-view-note"
+            />
+            Show money in / money out columns for one account
+          </label>
+          <p id="account-cash-view-note" className="ops-copy-note">
+            {showCashView ? (
+              <>
+                For {cashViewAccount?.nickname}: &quot;Debit&quot; is money coming into this account and
+                &quot;Credit&quot; is money going out of it. The columns cover this page only.
+              </>
+            ) : (
+              <>
+                Pick one cash or bank account in the filter above and press Apply to see its money in and
+                money out as separate columns.
+              </>
+            )}
+            {" "}For the full ledger of an account, open Accounting → Ledgers.
+          </p>
           <div className="ops-table-wrap">
             <table className="ops-table">
               <thead>
@@ -946,6 +1174,8 @@ export function AccountsPage() {
                   <th>From</th>
                   <th>To</th>
                   <th>Amount</th>
+                  {showCashView ? <th>Debit (money in)</th> : null}
+                  {showCashView ? <th>Credit (money out)</th> : null}
                   <th>Category</th>
                   <th>Source</th>
                   <th>Mode</th>
@@ -956,11 +1186,12 @@ export function AccountsPage() {
               <tbody>
                 {transactions.length === 0 ? (
                   <tr>
-                    <td colSpan={11}>{loading ? "Loading transactions..." : error ? "Unable to load transactions." : "No transactions on this page."}</td>
+                    <td colSpan={showCashView ? 13 : 11}>{loading ? "Loading transactions..." : error ? "Unable to load transactions." : "No transactions on this page."}</td>
                   </tr>
                 ) : (
                   transactions.map((item) => {
                     const status = getTransactionStatus(item);
+                    const cashSides = showCashView ? accountCashSides(item, cashViewAccount) : null;
                     return (
                       <tr key={item.id}>
                         <td>{item.transaction_date}</td>
@@ -971,6 +1202,8 @@ export function AccountsPage() {
                         <td>{item.from_account_name || item.from_account_id || "-"}</td>
                         <td>{item.to_account_name || item.to_account_id || "-"}</td>
                         <td>{item.amount.toFixed(2)}</td>
+                        {showCashView ? <td>{cashSides?.debit ? formatMoney(cashSides.debit) : "-"}</td> : null}
+                        {showCashView ? <td>{cashSides?.credit ? formatMoney(cashSides.credit) : "-"}</td> : null}
                         <td>{item.category || "-"}</td>
                         <td>{item.source_type || "-"}</td>
                         <td>{item.payment_mode || "-"}</td>
@@ -984,7 +1217,7 @@ export function AccountsPage() {
                             <button
                               className="ops-link-btn"
                               type="button"
-                              onClick={() => void reverseTransaction(item.id)}
+                              onClick={() => void reverseTransaction(item)}
                             >
                               Reverse
                             </button>
@@ -1011,7 +1244,7 @@ export function AccountsPage() {
       <section className="ops-grid ops-grid-single">
         <article className="ops-card ops-list-card">
           <div className="ops-card-head">
-            <h2>Audit Journal</h2>
+            <h2>Money in and out by day, month or year</h2>
             <span className="catalog-count">{journalEntries.length} rows on this page</span>
           </div>
 
@@ -1021,14 +1254,17 @@ export function AccountsPage() {
               onChange={(event) =>
                 setJournalFilters((prev) => ({
                   ...prev,
-                  period: event.target.value as "daily" | "weekly" | "monthly" | "yearly",
+                  period: event.target.value as AuditJournalPeriod,
                 }))
               }
             >
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="monthly">Monthly</option>
-              <option value="yearly">Yearly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="half_yearly">Half-yearly (Apr–Sep, Oct–Mar)</option>
+              <option value="yearly">Yearly (Jan–Dec)</option>
+              <option value="financial_yearly">Financial year (Apr–Mar)</option>
             </select>
 
             <input
@@ -1080,7 +1316,12 @@ export function AccountsPage() {
             </button>
           </div>
 
-          <p className="ops-copy-note">Summary totals and CSV export cover the full matching period, not just this page.</p>
+          <p className="ops-copy-note">
+            A list of every money movement. For the full books with both sides of each entry, see
+            Accounting → Vouchers &amp; day book. &quot;Net flow&quot; is money in minus money out; it is not profit.
+            Totals and the CSV cover the whole chosen period, not just this page. Transfers between your own
+            accounts are shown separately.
+          </p>
           {journalError ? <FloatingAlert>{journalError}</FloatingAlert> : null}
           <div className="ops-table-wrap">
             <table className="ops-table">
@@ -1115,6 +1356,7 @@ export function AccountsPage() {
             </table>
           </div>
 
+          <p>Pending refund rows are shown for audit but excluded from money movement totals until settled.</p>
           {journalLoading ? <p>Loading journal...</p> : null}
 
           <div className="ops-table-wrap">
@@ -1142,7 +1384,7 @@ export function AccountsPage() {
                     <tr key={row.transaction_id}>
                       <td>{row.transaction_date}</td>
                       <td>{row.period_key}</td>
-                      <td>{row.direction}</td>
+                      <td>{row.is_pending_refund ? "Refund pending — no cash movement" : row.direction}</td>
                       <td>{row.amount.toFixed(2)}</td>
                       <td>{row.from_account_name || row.from_account_id || "-"}</td>
                       <td>{row.to_account_name || row.to_account_id || "-"}</td>

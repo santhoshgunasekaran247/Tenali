@@ -1,11 +1,14 @@
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { api } from "../api";
 import { useAuth } from "../features/auth";
+import { portalEntries, visiblePortalEntries } from "../features/portalNavigation";
+import { generalLedgerEnabled } from "../features/generalLedger";
 import { indiaDateKey, workflowScope } from "../features/workflowDates";
+import { setupComplete, setupStepsDone } from "../features/setupProgress";
 
 type PortalLink = {
   label: string;
-  admin?: boolean;
   path?: string;
   status?: "live" | "coming";
 };
@@ -17,36 +20,11 @@ type WorkflowSection = {
   steps: Array<{ id: string; label: string; path?: string }>;
 };
 
-const operationsLinks: (PortalLink & { module: string })[] = [
-  { label: "Online Orders", path: "/portal/checkout", status: "live", module: "orders", admin: true },
-  { label: "Tenali AI", path: "/portal/ai", status: "live", module: "" },
-  { label: "Contacts", path: "/portal/parties", status: "live", module: "parties" },
-  { label: "Accounts", path: "/portal/accounts", status: "live", module: "accounts" },
-  { label: "Reports & Exports", path: "/portal/reports", status: "live", module: "reports" },
-  { label: "Borrowing & Settlements", path: "/portal/settlements", status: "live", module: "settlements" },
-  { label: "Refund Settlements", path: "/portal/settlements/refunds", status: "live", module: "settlements" },
-  { label: "Business Payments", path: "/portal/business-payments", status: "live", module: "accounts" },
-  { label: "Receivables & Collections", path: "/portal/receivables", status: "live", module: "receivables" },
-  { label: "Sales & Quotations", path: "/portal/billing", status: "live", module: "billing" },
-  { label: "Purchases", path: "/portal/purchases", status: "live", module: "purchases" },
-  { label: "Product Inventory", path: "/portal/inventory", status: "live", module: "inventory" },
-  { label: "Bulk Upload", path: "/portal/bulk-upload", status: "live", module: "inventory", admin: true },
-  { label: "Brands", path: "/portal/masters/brands", status: "live", module: "inventory" },
-  { label: "Categories", path: "/portal/masters/categories", status: "live", module: "inventory" },
-  { label: "HSN / GST", path: "/portal/masters/hsn", status: "live", module: "masters" },
-];
-
-const adminMaintenanceLinks: PortalLink[] = [
-  { label: "Company Setup", path: "/portal/company", status: "live" },
-  { label: "Stores & Warehouses", path: "/portal/stores", status: "live" },
-  { label: "Users & Roles",path:"/portal/team",status:"live" },
-  { label: "Storefront Design", path: "/portal/storefront-design", status: "live" },
-  { label: "Storefront Domains",path:"/portal/domains",status:"live" },
-  { label: "Store Policies", path: "/portal/policies", status: "live" },
-  { label: "Payments & Delivery Setup", path: "/portal/checkout-setup", status: "live" },
-  { label: "Online Customers", path: "/portal/online-customers", status: "live" },
-  { label: "Audit Events", path:"/portal/audit",status:"live" },
-];
+const GROUP_TEXT = {
+  Operations: { title: "Operations", note: "What happens in the shop: selling, buying, stock, customers and suppliers" },
+  Accounting: { title: "Accounting", note: "Where the money is and what it was for: cash, bank, expenses, loans, ledgers and reports" },
+  Admin: { title: "Admin & Setup", note: "Company, shops, users, storefront and controls" },
+} as const;
 
 const workflowSections: WorkflowSection[] = [
   {
@@ -57,11 +35,11 @@ const workflowSections: WorkflowSection[] = [
       { id: "start-dashboard", label: "Open the dashboard: receivables, pending refunds and low stock", path: "/portal/dashboard" },
       { id: "start-kpi", label: "Review receivable reminders and open receivables", path: "/portal/receivables?focus=reminders" },
       { id: "start-cash", label: "Check account balances match yesterday's closing cash and bank", path: "/portal/accounts" },
-      { id: "start-refunds", label: "Check pending refunds to pay customers or receive from vendors", path: "/portal/settlements/refunds" },
+      { id: "start-refunds", label: "Check pending refunds to pay customers or receive from suppliers", path: "/portal/settlements/refunds" },
       { id: "start-reorder", label: "Review reorder alerts and place purchase orders", path: "/portal/inventory?view=alerts" },
       { id: "start-receipts", label: "Check purchases awaiting goods receipt", path: "/portal/purchases" },
       { id: "start-online", label: "Process online orders and COD settlements", path: "/portal/checkout" },
-      { id: "start-priority", label: "List today's customer collections and vendor payments" },
+      { id: "start-priority", label: "List today's customer collections and supplier payments" },
     ],
   },
   {
@@ -71,7 +49,7 @@ const workflowSections: WorkflowSection[] = [
     steps: [
       { id: "work-sales", label: "Post sales invoices as they happen", path: "/portal/billing" },
       { id: "work-collections", label: "Record collections with payment mode + account", path: "/portal/receivables" },
-      { id: "work-purchase", label: "Post purchase bills and vendor payments", path: "/portal/purchases" },
+      { id: "work-purchase", label: "Post purchase bills and supplier payments", path: "/portal/purchases" },
       { id: "work-receipt", label: "Confirm goods receipt so purchased stock is added", path: "/portal/purchases" },
       { id: "work-drafts", label: "Confirm or merge new product drafts from purchases", path: "/portal/inventory" },
       { id: "work-transfer", label: "Transfer stock between stores when needed", path: "/portal/inventory" },
@@ -87,6 +65,7 @@ const workflowSections: WorkflowSection[] = [
     cadence: "Daily",
     steps: [
       { id: "eod-cash", label: "Count cash and match it with the account tally", path: "/portal/accounts" },
+      { id: "eod-store-close", label: "Close each store's day and post it to the ledger", path: "/portal/accounting/store-close" },
       { id: "eod-refunds", label: "Settle refunds paid out today", path: "/portal/settlements/refunds" },
       { id: "eod-collect", label: "Mark all reminders attempted for the day", path: "/portal/receivables?focus=reminders" },
       { id: "eod-audit", label: "Review audit journal for unusual entries", path: "/portal/accounts" },
@@ -103,10 +82,11 @@ const workflowSections: WorkflowSection[] = [
       { id: "eom-reconcile", label: "Run invoice reconciliation and verify receivable status", path: "/portal/billing" },
       { id: "eom-baddebt", label: "Review stale dues and mark bad debt where needed", path: "/portal/receivables?status=BAD_DEBT" },
       { id: "eom-refunds", label: "Settle every pending refund before closing", path: "/portal/settlements/refunds" },
-      { id: "eom-receipts", label: "Confirm all pending goods receipts and vendor payments", path: "/portal/purchases" },
+      { id: "eom-receipts", label: "Confirm all pending goods receipts and supplier payments", path: "/portal/purchases" },
       { id: "eom-stock", label: "Run the stock check and fix differences", path: "/portal/inventory?view=check" },
       { id: "eom-gst", label: "Export sales and purchase GST registers; match purchases with GSTR-2B", path: "/portal/reports" },
       { id: "eom-ledgers", label: "Finalize account tally and month journal exports", path: "/portal/reports" },
+      { id: "eom-statements", label: "Review the trial balance, profit & loss and balance sheet", path: "/portal/accounting/statements" },
       { id: "eom-lock", label: "Lock the month: Accounts → Period Close / Lock", path: "/portal/accounts#period-locks" },
       { id: "eom-reopen", label: "Correction needed later? Reopen the period, reverse and re-post, then lock again", path: "/portal/accounts#period-locks" },
     ],
@@ -152,14 +132,18 @@ function LinkTile({ item }: { item: PortalLink }) {
 export function PortalPage() {
   const auth=useAuth();
   const showAdminMaintenance=auth.user?.role==='owner'||auth.user?.role==='admin';
+  const visible = auth.user ? visiblePortalEntries(auth.user) : [];
   const canAccess = (path?: string) => {
     const base = path?.split(/[?#]/)[0];
-    if (adminMaintenanceLinks.some(item => item.path === base)) return showAdminMaintenance;
-    const operation = operationsLinks.find(item => item.path === base);
-    if (operation?.admin) return showAdminMaintenance;
-    const module = operation?.module;
-    return !module || showAdminMaintenance || !auth.user?.modules || auth.user.modules.includes(module);
+    return !portalEntries.some(entry => entry.path === base) || visible.some(entry => entry.path === base);
   };
+  const [setupPending, setSetupPending] = useState(false);
+  useEffect(() => {
+    if (!showAdminMaintenance) return;
+    Promise.all([api.company(), api.stores(true), api.booksStatus()])
+      .then(([company, stores, books]) => setSetupPending(!setupComplete(setupStepsDone(company, stores.items, books))))
+      .catch(() => setSetupPending(false));
+  }, [showAdminMaintenance]);
   const [day, setDay] = useState(indiaDateKey);
   const storageKey = (section: WorkflowSection["key"]) => checkpointStorageKey(auth.user!.company_id, auth.user!.user_id, section, day);
   const [completedBySection, setCompletedBySection] = useState<Record<string, Record<string, boolean>>>({});
@@ -203,18 +187,37 @@ export function PortalPage() {
         <p className="eyebrow">Workspace / Overview</p>
         <h1>Operations Portal</h1>
         <p>
-          Your business, in one place. Choose a module or open your dashboard to see what needs attention.
+          Your business, in one place. <strong>Operations</strong> is the shop floor — selling, buying and stock.{" "}
+          <strong>Accounting</strong> is the money side — cash, bank, expenses, loans and the books. Each has its own dashboard.
         </p>
       </section>
+
+      {showAdminMaintenance && setupPending ? <section className="portal-groups">
+        <article className="portal-group-card">
+          <div className="portal-group-head">
+            <h2>Finish setting up your company</h2>
+            <span>Business details, shops, the books, bank accounts, owner's money and loans — one step at a time, with plain explanations.</span>
+          </div>
+          <Link className="btn" to="/portal/company?tab=first-day">Open First-day setup</Link>
+        </article>
+      </section> : null}
 
       <section className="portal-groups">
         <article className="portal-group-card">
           <div className="portal-group-head">
             <h2>Operations Dashboard</h2>
-            <span>Sales, inventory and purchasing at a glance</span>
+            <span>Sales, orders, stock and purchasing at a glance</span>
           </div>
-          <Link className="btn" to="/portal/dashboard">Open Dashboard</Link>
+          <Link className="btn" to="/portal/dashboard">Open Operations Dashboard</Link>
         </article>
+        {visible.some(entry => entry.group === "Accounting") ? <article className="portal-group-card">
+          <div className="portal-group-head">
+            <h2>Accounting Dashboard</h2>
+            <span>Money in hand and bank, what customers owe, what we owe, profit</span>
+          </div>
+          <Link className="btn" to={generalLedgerEnabled() && visible.some(entry => entry.path === "/portal/accounting")
+            ? "/portal/accounting" : "/portal/accounting/guide"}>Open Accounting Dashboard</Link>
+        </article> : null}
       </section>
 
       <section className="portal-groups">
@@ -270,29 +273,20 @@ export function PortalPage() {
       </section>
 
       <section className="portal-groups">
-        <article className="portal-group-card">
-          <div className="portal-group-head">
-            <h2>Operations</h2>
-            <span>Daily execution modules</span>
-          </div>
-          <div className="portal-grid">
-            {operationsLinks.filter((item) => (!item.admin || showAdminMaintenance) && (!item.module || !auth.user?.modules || ["owner", "admin"].includes(auth.user.role) || auth.user.modules.includes(item.module))).map((item) => (
-              <LinkTile key={item.label} item={item} />
-            ))}
-          </div>
-        </article>
-
-        {showAdminMaintenance?<article className="portal-group-card">
-          <div className="portal-group-head">
-            <h2>Admin & Maintenance</h2>
-            <span>Governance, setup, and controls</span>
-          </div>
-          <div className="portal-grid">
-            {adminMaintenanceLinks.map((item) => (
-              <LinkTile key={item.label} item={item} />
-            ))}
-          </div>
-        </article>:null}
+        {(["Operations", "Accounting", "Admin"] as const).map(group => {
+          const items = visible.filter(entry => entry.group === group ||
+            (group === "Operations" && entry.path === "/portal/ai"));
+          if (!items.length) return null;
+          return <article className="portal-group-card" key={group}>
+            <div className="portal-group-head">
+              <h2>{GROUP_TEXT[group].title}</h2>
+              <span>{GROUP_TEXT[group].note}</span>
+            </div>
+            <div className="portal-grid">
+              {items.map(item => <LinkTile key={item.path} item={{ label: item.label, path: item.path, status: "live" }} />)}
+            </div>
+          </article>;
+        })}
       </section>
     </div>
   );

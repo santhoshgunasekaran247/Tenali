@@ -2,31 +2,52 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+from contextlib import nullcontext
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from io import StringIO
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.schemas.purchases import PurchaseCreate, PurchasePaymentCreate, PurchaseReceiptConfirm
+from app.schemas.purchases import PurchaseCreate, PurchaseGstReview, PurchasePaymentCreate, PurchaseReceiptConfirm
 from app.services.financial_amounts import document_total
 from app.services.purchase_ledger import purchase_payment_totals, sync_purchase_payments
-from app.services.period_lock_service import assert_period_open
+from app.services.period_lock_service import assert_period_open, lock_period_for_write
 from app.services.masters_service import MastersService
 from app.services.documents_service import DocumentsService
 from app.services.commerce_stock import create_draft_products, resolve_product_lines, book_stock
 from app.services.document_numbers import next_document_number
 from app.services.access import allowed_stores
+from app.services.payment_accounts import assert_pay_out_account
 from app.services.stores_service import stock_store
-from app.services.posting_service import replay_posting, finish_posting, request_hash
+from app.services.posting_service import replay_posting, finish_posting, request_body, request_hash
 from app.services.runtime_schema import managed_schema
+from app.services.purchase_gl import policy_for_purchase, post_purchase
+from app.services import purchase_payment_gl
+from app.services import purchase_gst_test_guard
+
+
+def validate_purchase_gst_review(payload: PurchaseCreate) -> None:
+    review = payload.gst_review
+    if review is None:
+        return
+    if payload.gst_total <= 0:
+        raise HTTPException(422, "GST review requires a positive GST total")
+    if review.cgst + review.sgst + review.igst != payload.gst_total:
+        raise HTTPException(422, "Entered CGST, SGST and IGST must add up exactly to the purchase GST total")
 
 
 class PurchasesService:
     def __init__(self, db: Session):
         self.db = db
+        self.gst_review_enabled = os.getenv("TENALI_PURCHASE_GST_REVIEW_ENABLED", "") == "true"
+
+    def _gst_review_select(self) -> str:
+        return "p.gst_review," if self.gst_review_enabled else ""
 
     def _resolve_company_id(self, company_id: str | None) -> str:
         if company_id:
@@ -38,6 +59,22 @@ class PurchasesService:
         if not first_company:
             raise HTTPException(status_code=404, detail="No company configured")
         return str(first_company)
+
+    def _reject_duplicate(self, company_id: str, vendor_id: str, bill_number: str, total: Decimal,
+                          purchase_date: date) -> None:
+        duplicate = self.db.execute(text("""
+            select p.id from purchases p
+            where p.company_id=:company
+              and p.vendor_party_id=:vendor_id
+              and lower(btrim(p.bill_number, chr(32)||chr(9)||chr(10)||chr(13)||chr(12)||chr(11)))
+                  =lower(btrim(:bill_number, chr(32)||chr(9)||chr(10)||chr(13)||chr(12)||chr(11)))
+              and p.total=:total
+              and p.purchase_date=:purchase_date
+            limit 1
+        """), {"company": company_id, "bill_number": bill_number,
+               "vendor_id": vendor_id, "total": total, "purchase_date": purchase_date}).scalar_one_or_none()
+        if duplicate:
+            raise HTTPException(409, "Duplicate purchase: vendor code, purchase date, amount and supplier invoice or reference number match an existing purchase")
 
     def _ensure_tables(self) -> None:
         if managed_schema(self.db): return
@@ -209,6 +246,9 @@ class PurchasesService:
     ) -> dict:
         self._ensure_tables()
         resolved_company_id = self._resolve_company_id(company_id)
+        has_test_gst_links = self.db.execute(
+            text("select to_regclass('public.test_purchase_gst_links')")
+        ).scalar() is not None
 
         query = f"""
             select
@@ -237,6 +277,8 @@ class PurchasesService:
                 p.received_at,
                 p.received_notes,
                 p.status,
+                {self._gst_review_select()}
+                {"(select l.voucher_id from public.test_purchase_gst_links l where l.company_id=p.company_id and l.purchase_id=p.id) as test_purchase_gst_voucher_id," if has_test_gst_links else ""}
                 {"p.line_items," if not summary_only else ""}
                 p.created_at
             from purchases p
@@ -291,12 +333,43 @@ class PurchasesService:
 
     def create_purchase(self, company_id: str | None, payload: PurchaseCreate, *, commit: bool = True,
                         new_product_selling_prices: dict[str, Decimal] | None = None) -> dict:
-        self._ensure_tables()
+        payload = payload.model_copy(deep=True)
+        if payload.gst_review is not None and not self.gst_review_enabled:
+            raise HTTPException(422, "Purchase GST review is disabled")
         resolved_company_id = self._resolve_company_id(company_id)
+        lock_period_for_write(self.db, resolved_company_id, "Purchase posting")
+        policy = policy_for_purchase(self.db, resolved_company_id, payload)
+        if policy and self.db.execute(text("select to_regclass('purchase_service_retry_links')")).scalar() is None:
+            raise HTTPException(503, "Purchase ledger retry protection requires migration 091")
+        self._ensure_tables()
         original_hash=request_hash(payload)
+        original_body=request_body(payload)
         cached=replay_posting(self.db,resolved_company_id,"purchase",payload)
         if cached is not None:
+            if policy:
+                linked = self.db.execute(text("""
+                    select p.purchase_gl_voucher_id from purchases p
+                    join purchase_service_retry_links l on l.company_id=p.company_id and l.purchase_id=p.id
+                    join posting_requests q on q.company_id=l.company_id and q.operation=l.operation
+                      and q.request_key=l.request_key and q.payload_hash=l.payload_hash and q.response=l.response
+                    join gl_vouchers v
+                      on v.company_id=p.company_id and v.id=p.purchase_gl_voucher_id
+                    where p.company_id=:company and l.request_key=:key and p.purchase_gl_service_attested
+                      and v.posted and v.source_type='purchase_service' and v.source_id=p.id::text
+                """), {"company": resolved_company_id, "key": payload.idempotency_key}).scalar_one_or_none()
+                if linked is None:
+                    raise HTTPException(409, "Replayed purchase has no valid service ledger linkage")
             return cached
+
+        if not payload.bill_number or not payload.bill_number.strip():
+            raise HTTPException(422, "Supplier invoice or reference number is required")
+        purchase_date = payload.purchase_date or date.today()
+        self.db.execute(text("""select pg_advisory_xact_lock(
+            hashtextextended('purchase-duplicate:' || cast(cast(:company as uuid) as text),0))"""),
+            {"company": resolved_company_id})
+        receipt_type = self._normalize_receipt_type(payload.receipt_type)
+        if payload.received_now and receipt_type != "SERVICE":
+            assert_period_open(self.db, resolved_company_id, date.today(), "Receiving stock")
 
         vendor = self.db.execute(
             text(
@@ -310,20 +383,35 @@ class PurchasesService:
         ).mappings().first()
         if not vendor:
             raise HTTPException(status_code=404, detail="Vendor party not found")
+        if policy and vendor["party_type"] not in ("vendor", "customer_vendor"):
+            raise HTTPException(422, "Service purchase ledger requires a vendor party")
         store = stock_store(self.db, resolved_company_id, str(payload.store_id) if payload.store_id else None)
 
-        line_items = []
-        if payload.lines:
-            create_draft_products(self.db,resolved_company_id,payload.lines,str(payload.vendor_party_id),new_product_selling_prices)
-            resolve_product_lines(self.db,resolved_company_id,payload.lines,str(payload.vendor_party_id),allow_drafts=True)
-            MastersService(self.db).apply_hsn_rates(payload.lines, resolved_company_id)
+        if any(line.new_product for line in payload.lines):
+            preview = payload.model_copy(deep=True)
+            resolve_product_lines(self.db, resolved_company_id, preview.lines, str(payload.vendor_party_id),
+                                  allow_drafts=True, persist_hsn=False)
+            MastersService(self.db).apply_hsn_rates(preview.lines, resolved_company_id)
             from app.services.commerce_stock import purchase_line_totals
-            line_items = purchase_line_totals(payload)
+            purchase_line_totals(preview)
+            preview_total = document_total(preview.subtotal, preview.gst_total, preview.total)
+            self._reject_duplicate(resolved_company_id, str(payload.vendor_party_id), payload.bill_number, preview_total, purchase_date)
 
-        if payload.subtotal < 0 or payload.gst_total < 0:
-            raise HTTPException(status_code=422, detail="subtotal and gst_total must be non-negative")
+        with self.db.begin_nested() if payload.lines else nullcontext():
+            line_items = []
+            if payload.lines:
+                create_draft_products(self.db,resolved_company_id,payload.lines,str(payload.vendor_party_id),new_product_selling_prices)
+                resolve_product_lines(self.db,resolved_company_id,payload.lines,str(payload.vendor_party_id),allow_drafts=True)
+                MastersService(self.db).apply_hsn_rates(payload.lines, resolved_company_id)
+                from app.services.commerce_stock import purchase_line_totals
+                line_items = purchase_line_totals(payload)
 
-        total_amount = document_total(payload.subtotal, payload.gst_total, payload.total)
+            if payload.subtotal < 0 or payload.gst_total < 0:
+                raise HTTPException(status_code=422, detail="subtotal and gst_total must be non-negative")
+
+            total_amount = document_total(payload.subtotal, payload.gst_total, payload.total)
+            validate_purchase_gst_review(payload)
+            self._reject_duplicate(resolved_company_id, str(payload.vendor_party_id), payload.bill_number, total_amount, purchase_date)
         total = total_amount
         amount_paid = payload.amount_paid
         if amount_paid < 0:
@@ -352,10 +440,10 @@ class PurchasesService:
             ).scalar_one_or_none()
             if not account:
                 raise HTTPException(status_code=404, detail="Account not found")
+            if amount_paid > 0:
+                assert_pay_out_account(self.db, resolved_company_id, payload.account_id)
 
         payment_status = self._derive_payment_status(total=total_amount, amount_paid=amount_paid)
-        receipt_type = self._normalize_receipt_type(payload.receipt_type)
-        purchase_date = payload.purchase_date or date.today()
         assert_period_open(
             db=self.db,
             company_id=resolved_company_id,
@@ -365,7 +453,7 @@ class PurchasesService:
 
         row = self.db.execute(
             text(
-                """
+                f"""
                 insert into purchases (
                     company_id,
                     store_id,
@@ -389,6 +477,8 @@ class PurchasesService:
                     received_notes,
                     status,
                     line_items
+                    {", gst_review" if self.gst_review_enabled else ""}
+                    {", purchase_gl_service_attested, purchase_gl_reviewed_by" if policy else ""}
                 ) values (
                     :company_id,
                     :store_id,
@@ -412,8 +502,10 @@ class PurchasesService:
                     null,
                     'POSTED',
                     cast(:line_items as jsonb)
+                    {", cast(:gst_review as jsonb)" if self.gst_review_enabled else ""}
+                    {", true, :purchase_gl_reviewer" if policy else ""}
                 )
-                returning id, company_id, store_id, voucher_number, vendor_party_id, bill_number, purchase_date, subtotal, gst_total, total, amount_paid, payment_status, payment_mode, account_id, reference, due_date, notes, receipt_type, receipt_status, received_at, received_notes, status, line_items, created_at
+                returning id, company_id, store_id, voucher_number, vendor_party_id, bill_number, purchase_date, subtotal, gst_total, total, amount_paid, payment_status, payment_mode, account_id, reference, due_date, notes, receipt_type, receipt_status, received_at, received_notes, status, line_items, { "gst_review," if self.gst_review_enabled else ""} created_at
                 """
             ),
             {
@@ -435,6 +527,8 @@ class PurchasesService:
                 "notes": payload.notes,
                 "receipt_type": receipt_type,
                 "line_items": json.dumps(line_items),
+                **({"gst_review": payload.gst_review.model_dump_json() if payload.gst_review else None} if self.gst_review_enabled else {}),
+                **({"purchase_gl_reviewer": self.db.info["tenant_context"]["user_id"]} if policy else {}),
             },
         ).mappings().first()
 
@@ -442,6 +536,8 @@ class PurchasesService:
             raise HTTPException(status_code=500, detail="Failed to create purchase")
 
         purchase = dict(row)
+        if policy:
+            purchase["purchase_gl_voucher_id"] = post_purchase(self.db, resolved_company_id, purchase, line_items, policy)
 
         if payload.received_now and receipt_type != "SERVICE":
             book_stock(self.db,resolved_company_id,line_items,"IN","purchase_receipt",str(purchase["id"]),str(store["id"]))
@@ -538,21 +634,29 @@ class PurchasesService:
                 },
             )
 
-        self._sync_purchase_payment_summary(
-            purchase_id=str(purchase["id"]),
-            company_id=resolved_company_id,
-        )
+        if policy is None:
+            self._sync_purchase_payment_summary(
+                purchase_id=str(purchase["id"]),
+                company_id=resolved_company_id,
+            )
 
         DocumentsService(self.db).add_attachments(
             "purchase", str(purchase["id"]), resolved_company_id, payload.attachments
         )
         finish_posting(self.db,resolved_company_id,"purchase",payload,{**purchase,"vendor_name":vendor["legal_name"],"store_code":store["code"],"balance_amount":float(total_amount-amount_paid)},original_hash)
+        if policy:
+            self.db.execute(text("""insert into purchase_service_retry_links
+                (company_id,purchase_id,request_key,payload_hash,request_body,response)
+                select company_id,:purchase,request_key,payload_hash,:body,response from posting_requests
+                where company_id=:company and operation='purchase' and request_key=:key"""),
+                {"company": resolved_company_id, "purchase": purchase["id"], "key": payload.idempotency_key,
+                 "body": original_body})
         if commit:
             self.db.commit()
 
         result = self.db.execute(
             text(
-                """
+                f"""
                 select
                     p.id,
                     p.company_id,
@@ -580,6 +684,7 @@ class PurchasesService:
                     p.received_notes,
                     p.status,
                     p.line_items,
+                    {self._gst_review_select()}
                     p.created_at
                 from purchases p
                 join parties v on v.id = p.vendor_party_id
@@ -593,7 +698,10 @@ class PurchasesService:
         if not result:
             raise HTTPException(status_code=500, detail="Failed to load created purchase")
 
-        return dict(result)
+        result = dict(result)
+        if policy:
+            result["purchase_gl_voucher_id"] = purchase["purchase_gl_voucher_id"]
+        return result
 
     def add_purchase_payment(
         self,
@@ -613,10 +721,11 @@ class PurchasesService:
         if not payment_mode:
             raise HTTPException(status_code=422, detail="payment_mode is required")
 
+        lock_period_for_write(self.db, resolved_company_id, "Purchase payment")
         purchase = self.db.execute(
             text(
                 """
-                select id, company_id, total, amount_paid, payment_status, status, purchase_date
+                select *
                 from purchases
                 where id = :purchase_id and company_id = :company_id
                 for update
@@ -626,8 +735,43 @@ class PurchasesService:
         ).mappings().first()
         if not purchase:
             raise HTTPException(status_code=404, detail="Purchase not found")
+        test_gst_payment = purchase_gst_test_guard.linked_voucher(
+            self.db, resolved_company_id, purchase_id) is not None
+        payment_posting = bool(purchase.get("purchase_gl_voucher_id")) or test_gst_payment
+        if test_gst_payment:
+            purchase_gst_test_guard.require_payment_authorized(self.db, resolved_company_id)
+        elif payment_posting:
+            purchase_payment_gl.require_authorized(self.db, resolved_company_id)
         if purchase["status"]=="CANCELLED":
             raise HTTPException(422,"A cancelled purchase cannot receive payments")
+
+        operation = f"purchase_payment:{purchase['id']}"
+        cached = replay_posting(self.db, resolved_company_id, operation, payload)
+        if cached is not None:
+            payment = self.db.execute(text("""
+                select p.id,p.reversed_at,p.reversed_by_transaction_id,
+                       (select count(*) from account_transactions t
+                        where t.company_id=p.company_id and t.source_type='purchase_payment'
+                          and t.source_id=p.id) as transaction_count,
+                       exists(select 1 from account_transactions t
+                         where t.company_id=p.company_id and t.source_type='purchase_payment'
+                           and t.source_id=p.id and t.from_account_id=p.account_id
+                           and t.to_account_id is null and t.amount=p.amount
+                           and t.transaction_date=p.payment_date
+                           and t.payment_mode=p.payment_mode and t.reference is not distinct from p.reference
+                           and not exists(select 1 from account_transactions r
+                             where r.company_id=t.company_id and r.reversal_of_transaction_id=t.id)) as active_transaction
+                from purchase_payments p
+                where p.company_id=:company and p.purchase_id=:purchase and p.idempotency_key=:key
+            """), {"company": resolved_company_id, "purchase": purchase["id"],
+                    "key": payload.idempotency_key}).mappings().first()
+            if (not isinstance(cached, dict) or not isinstance(cached.get("purchase"), dict)
+                    or not payment or str(payment["id"]) != str(cached.get("payment_id"))
+                    or str(cached["purchase"].get("id")) != str(purchase["id"])
+                    or payment["reversed_at"] is not None or payment["reversed_by_transaction_id"] is not None
+                    or payment["transaction_count"] != 1 or not payment["active_transaction"]):
+                raise HTTPException(409, "Purchase payment retry cannot be confirmed; refresh payment history")
+            return cached["purchase"]
 
         account = self.db.execute(
             text(
@@ -641,6 +785,7 @@ class PurchasesService:
         ).scalar_one_or_none()
         if not account:
             raise HTTPException(status_code=404, detail="Account not found")
+        assert_pay_out_account(self.db, resolved_company_id, payload.account_id)
 
         current_paid, _ = purchase_payment_totals(self.db, resolved_company_id, dict(purchase))
         total = Decimal(str(purchase["total"]))
@@ -720,34 +865,35 @@ class PurchasesService:
         if not payment:
             raise HTTPException(status_code=409, detail="Duplicate payment submission detected")
 
-        self.db.execute(
-            text(
-                """
-                update purchases
-                set
-                    payment_mode = :payment_mode,
-                    account_id = :account_id,
-                    reference = coalesce(:reference, reference),
-                    notes = coalesce(:notes, notes)
-                where id = :purchase_id and company_id = :company_id
-                """
-            ),
-            {
-                "payment_mode": payment_mode,
-                "account_id": str(payload.account_id),
-                "reference": payload.reference,
-                "notes": payload.notes,
-                "purchase_id": purchase_id,
-                "company_id": resolved_company_id,
-            },
-        )
+        if not payment_posting:
+            self.db.execute(
+                text(
+                    """
+                    update purchases
+                    set
+                        payment_mode = :payment_mode,
+                        account_id = :account_id,
+                        reference = coalesce(:reference, reference),
+                        notes = coalesce(:notes, notes)
+                    where id = :purchase_id and company_id = :company_id
+                    """
+                ),
+                {
+                    "payment_mode": payment_mode,
+                    "account_id": str(payload.account_id),
+                    "reference": payload.reference,
+                    "notes": payload.notes,
+                    "purchase_id": purchase_id,
+                    "company_id": resolved_company_id,
+                },
+            )
 
         self._sync_purchase_payment_summary(
             purchase_id=purchase_id,
             company_id=resolved_company_id,
         )
 
-        self.db.execute(
+        transaction = self.db.execute(
             text(
                 """
                 insert into account_transactions (
@@ -773,6 +919,7 @@ class PurchasesService:
                     'purchase_payment',
                     :source_id
                 )
+                returning id,from_account_id,to_account_id,amount,transaction_date,description
                 """
             ),
             {
@@ -785,14 +932,19 @@ class PurchasesService:
                     "transaction_date": payment_date,
                     "source_id": str(payment["id"]),
             },
-        )
+        ).mappings().one()
 
-        if commit:
-            self.db.commit()
+        if test_gst_payment:
+            purchase_gst_test_guard.post_payment(self.db, resolved_company_id, purchase_id, payment, transaction)
+        elif payment_posting:
+            purchase_payment_gl.post(self.db, resolved_company_id, payment, transaction)
+        else:
+            from app.services import books_setup
+            books_setup.post_old_due(self.db, resolved_company_id, transaction, "purchase_payment", payment["id"])
 
         result = self.db.execute(
             text(
-                """
+                f"""
                 select
                     p.id,
                     p.company_id,
@@ -820,6 +972,7 @@ class PurchasesService:
                     p.received_notes,
                     p.status,
                     p.line_items,
+                    {self._gst_review_select()}
                     p.created_at
                 from purchases p
                 join parties v on v.id = p.vendor_party_id
@@ -832,6 +985,10 @@ class PurchasesService:
 
         if not result:
             raise HTTPException(status_code=500, detail="Failed to load updated purchase")
+        finish_posting(self.db, resolved_company_id, operation, payload,
+                       {"payment_id": payment["id"], "purchase": dict(result)})
+        if commit:
+            self.db.commit()
         return dict(result)
 
     def list_purchase_payments(self, purchase_id: str, company_id: str | None,
@@ -858,7 +1015,12 @@ class PurchasesService:
         if not purchase:
             raise HTTPException(status_code=404, detail="Purchase not found")
 
-        query = """
+        test_gst_links_available = self.db.execute(
+            text("select to_regclass('public.test_purchase_gst_payment_links')")
+        ).scalar() is not None
+        test_gst_transaction = """(select l.transaction_id from public.test_purchase_gst_payment_links l
+                    where l.company_id=p.company_id and l.payment_id=p.id)""" if test_gst_links_available else "null::uuid"
+        query = f"""
                 select
                     id,
                     purchase_id,
@@ -872,8 +1034,13 @@ class PurchasesService:
                     notes,
                     reversed_at,
                     reversed_by_transaction_id,
-                    created_at
-                from purchase_payments
+                    created_at,
+                    (select r.transaction_date from account_transactions r
+                     where r.company_id=p.company_id and r.id=p.reversed_by_transaction_id) as reversal_date,
+                    (select a.nickname from accounts a
+                     where a.company_id=p.company_id and a.id=p.account_id) as account_name,
+                    {test_gst_transaction} as test_gst_transaction_id
+                from purchase_payments p
                 where purchase_id = :purchase_id and company_id = :company_id
                 """
         params = {"purchase_id": purchase_id, "company_id": resolved_company_id}
@@ -901,13 +1068,14 @@ class PurchasesService:
         *,
         commit: bool = True,
     ) -> dict:
-        self._ensure_tables()
         resolved_company_id = self._resolve_company_id(company_id)
+        lock_period_for_write(self.db, resolved_company_id, "Purchase receipt")
+        self._ensure_tables()
 
         purchase = self.db.execute(
             text(
                 """
-                select id, receipt_status, receipt_type, line_items, status, store_id
+                select *
                 from purchases
                 where id = :purchase_id and company_id = :company_id
                 for update
@@ -917,11 +1085,15 @@ class PurchasesService:
         ).mappings().first()
         if not purchase:
             raise HTTPException(status_code=404, detail="Purchase not found")
+        purchase_gst_test_guard.require_unlinked(self.db, resolved_company_id, purchase_id)
+        if purchase.get("purchase_gl_voucher_id"):
+            raise HTTPException(422, "Receipt mutations on ledger-linked service purchases are not supported")
         if purchase["status"]=="CANCELLED":
             raise HTTPException(422,"A cancelled purchase cannot be received")
 
         receipt_type = self._normalize_receipt_type(payload.receipt_type or purchase["receipt_type"])
         if purchase["receipt_status"] != "RECEIVED" and receipt_type != "SERVICE":
+            assert_period_open(self.db, resolved_company_id, date.today(), "Receiving stock")
             book_stock(self.db,resolved_company_id,purchase["line_items"],"IN","purchase_receipt",purchase_id,str(purchase["store_id"]))
 
         self.db.execute(
@@ -950,7 +1122,7 @@ class PurchasesService:
 
         result = self.db.execute(
             text(
-                """
+                f"""
                 select
                     p.id,
                     p.company_id,
@@ -978,6 +1150,7 @@ class PurchasesService:
                     p.received_notes,
                     p.status,
                     p.line_items,
+                    {self._gst_review_select()}
                     p.created_at
                 from purchases p
                 join parties v on v.id = p.vendor_party_id
@@ -997,9 +1170,12 @@ class PurchasesService:
         from_date: str | None = None,
         to_date: str | None = None,
         *, all_dates: bool = False, payment_status: str | None = None, store_id: str | None = None,
+        entered_gst_only: bool = False,
     ) -> str:
         self._ensure_tables()
         resolved_company_id = self._resolve_company_id(company_id)
+        if entered_gst_only and not self.gst_review_enabled:
+            raise HTTPException(503, "User-entered purchase GST classification is unavailable")
 
         try:
             from_value = date.fromisoformat(from_date) if from_date else (None if all_dates else date.today().replace(day=1))
@@ -1021,7 +1197,7 @@ class PurchasesService:
 
         rows = self.db.execute(
             text(
-                """
+                f"""
                 select
                     p.bill_number,
                     p.purchase_date,
@@ -1033,6 +1209,7 @@ class PurchasesService:
                     p.amount_paid,
                     greatest(p.total - p.amount_paid, 0) as balance_amount,
                     p.payment_status,
+                    {self._gst_review_select()}
                     p.reference,p.status,p.cancelled_at
                 from purchases p
                 join parties v on v.id = p.vendor_party_id
@@ -1076,7 +1253,7 @@ class PurchasesService:
                 "reference",
                 "supply_type",
                 "document_status","cancelled_at",
-            ]
+            ] + (["gst_treatment"] if entered_gst_only else [])
         )
 
         for row in rows:
@@ -1084,9 +1261,25 @@ class PurchasesService:
             vendor_gst = str(row["vendor_gst"] or "")
             vendor_state = vendor_gst[:2] if vendor_gst else ""
             is_intra = bool(company_state and vendor_state and company_state == vendor_state)
+            treatment = ""
 
-            if is_intra:
-                cgst = (gst_total / Decimal("2")).quantize(Decimal("0.01"))
+            if self.gst_review_enabled and row.get("gst_review") is not None:
+                try:
+                    review = PurchaseGstReview.model_validate(row["gst_review"])
+                except ValidationError as error:
+                    raise HTTPException(422, f"Purchase {row['bill_number'] or '(unnumbered)'} has invalid GST review") from error
+                cgst, sgst, igst = review.cgst, review.sgst, review.igst
+                treatment = review.treatment
+                with localcontext() as context:
+                    context.prec = max(context.prec, 32)
+                    if gst_total <= 0 or cgst + sgst + igst != gst_total:
+                        raise HTTPException(422, f"Purchase {row['bill_number'] or '(unnumbered)'} has inconsistent GST review")
+                supply_type = "USER_ENTERED_COMPONENTS"
+            elif entered_gst_only:
+                cgst = sgst = igst = ""
+                supply_type = "UNCLASSIFIED"
+            elif is_intra:
+                cgst = (gst_total / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 sgst = (gst_total - cgst).quantize(Decimal("0.01"))
                 igst = Decimal("0.00")
                 supply_type = "INTRA_STATE"
@@ -1114,7 +1307,7 @@ class PurchasesService:
                     row["reference"] or "",
                     supply_type,
                     row["status"],row["cancelled_at"] or "",
-                ]
+                ] + ([treatment] if entered_gst_only else [])
             )
         return output.getvalue()
 

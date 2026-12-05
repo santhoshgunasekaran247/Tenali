@@ -35,10 +35,11 @@ def catalog_list(
     brand: str | None = None,
     category: str | None = None,
     search: str | None = Query(default=None, max_length=120),
+    label: str | None = Query(default=None, max_length=120),
     db: Session = Depends(get_db),
 ):
     service = CatalogService(db)
-    return service.list(company_id=company_id, brand=brand, category=category, search=search)
+    return service.list(company_id=company_id, brand=brand, category=category, search=search, label=label)
 
 
 @router.get("/products/{product_id}", response_model=CatalogProductResponse, dependencies=[Depends(open_storefront)])

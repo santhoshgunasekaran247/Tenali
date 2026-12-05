@@ -11,7 +11,15 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function mountBilling() {
+function loadMoneyAccounts() {
+  const exports = {};
+  const source = readFileSync(path.join(__dirname, "..", "src", "features", "moneyAccounts.ts"), "utf8");
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText,
+    { exports, require });
+  return exports;
+}
+
+function mountBilling(options = {}) {
   const state = [], dependencies = [], effects = [], requests = {};
   let cursor = 0;
   const react = {
@@ -32,7 +40,7 @@ function mountBilling() {
       }
     },
   };
-  const api = Object.fromEntries(["billingCustomers", "accounts", "hsnMasters", "inventoryProducts", "company", "invoices", "invoiceReconcileRuns", "quotations"].map(name => [
+  const api = Object.fromEntries(["billingCustomers", "accounts", "hsnMasters", "inventoryProducts", "company", "invoices", "invoiceReconcileRuns", "quotations", "createInvoice"].map(name => [
     name, (...args) => {
       const request = { ...deferred(), args };
       (requests[name] ||= []).push(request);
@@ -46,7 +54,9 @@ function mountBilling() {
     "../components/CursorPagination": { CursorPagination: () => null },
     "react-router-dom": { Link: component },
     "lucide-react": { Download: component },
-    "../components/TaxLinesEditor": { TaxLinesEditor: component, newTaxLine: () => ({ quantity: "1", rate: "0", gst_rate: "0" }) },
+    "../components/TaxLinesEditor": { TaxLinesEditor: component, newTaxLine: () => options.gst
+      ? ({ description: "Test service", hsn: "9983", quantity: "1", rate: "100", gst_rate: "18" })
+      : ({ quantity: "1", rate: "0", gst_rate: "0" }) },
     "../components/PortalHomeLink": { PortalHomeLink: component },
     "../api": { api },
     "../features/historyClient": { historyClient: {
@@ -57,16 +67,24 @@ function mountBilling() {
     } },
     "../features/postingKey": { postingKey: () => "key" },
     "../features/workflowDates": { indiaDateKey: () => "2026-03-25" },
-    "../features/taxTotals": { calculateLineTotals: () => ({ subtotal: 0, gstTotal: 0, total: 0 }) },
+    "../features/taxTotals": { calculateLineTotals: () => options.gst
+      ? ({ subtotal: 100, gstTotal: 18, total: 118 }) : ({ subtotal: 0, gstTotal: 0, total: 0 }) },
     "../features/stores": { StoreSelect: component, useStores: () => ({ stores: [], stockStores: [], selectedId: "", selected: null, error: "" }) },
+    "../features/moneyAccounts": loadMoneyAccounts(),
     "../components/BillingCustomer": { BillingCustomer: component },
     "../components/Notifications": { FloatingAlert: component },
     "../features/drafts": { useDraftState: (_key, initial) => react.useState(initial) },
     "../features/invoiceReissue": { reissueInvoice: () => ({ form: {}, lines: [], sameShipping: true }) },
-    "../features/auth": { useAuth: () => ({ user: { role: "owner" } }) },
+    "../features/auth": { useAuth: () => ({ user: { role: options.role || "owner" } }), usePermission: () => ({ view: true, create: true, update: true, delete: true }) },
+    "../features/generalLedger": { ledgerSalesEnabled: () => !!options.ledgerSales, ledgerRequest: async (url, request = {}) => {
+      (requests.ledger ||= []).push({ url, ...request });
+      if (url === "/product-sales/defaults") return { defaults: null, ledger_goods_active: false };
+      throw new Error("Unexpected ledger request");
+    } },
     "../features/deletions": { canDeleteTransactions: () => true },
     "../components/DeleteTransactionDialog": { DeleteTransactionDialog: component },
     "../components/CancelDocumentDialog": { CancelDocumentDialog: component },
+    "../components/TestGoodsInvoice": { TestGoodsInvoice: component },
   };
   const source = readFileSync(path.join(__dirname, "..", "src", "pages", "BillingPage.tsx"), "utf8");
   const compiled = ts.transpileModule(source, {
@@ -94,6 +112,55 @@ function nodes(tree) {
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test("sales invoices never show the old test-only GST checkbox and post through the normal invoice", async () => {
+  const h = mountBilling({ gst: true });
+  h.requests.billingCustomers[0].resolve({ items: [{ id: "party-1", party_type: "customer", address: "Test" }] });
+  h.requests.company[0].resolve({ gst_registered: true, address: "Test", gst_number: "33ABCDE1234F1Z5" });
+  h.requests.hsnMasters[0].resolve({ items: [{ code: "9983" }] });
+  await flush();
+  let tree = h.render();
+  assert.doesNotMatch(JSON.stringify(tree), /Post this service invoice to the GST ledger|Test only/);
+  nodes(tree).find(node => Array.isArray(node.props?.parties)).props.onChange("party-1");
+  tree = h.render();
+  nodes(tree).find(node => node.type === "form").props.onSubmit({ preventDefault() {} });
+  await flush();
+  assert.equal(h.requests.createInvoice.length, 1);
+  assert.equal(h.requests.ledger, undefined);
+});
+
+test("a GST company whose books are not set up gets a plain note instead of a GST checkbox", async () => {
+  const h = mountBilling({ gst: true, ledgerSales: true });
+  h.requests.company[0].resolve({ gst_registered: true, address: "Test", gst_number: "33ABCDE1234F1Z5" });
+  await flush();
+  const output = JSON.stringify(h.render());
+  assert.match(output, /GST is worked out and printed on this bill automatically/);
+  assert.match(output, /First-day setup/);
+  assert.doesNotMatch(output, /Post this service invoice to the GST ledger/);
+});
+
+test("linked paid invoices cannot offer unsupported pending-refund cancellation", async () => {
+  const h = mountBilling({ gst: true, gstCollection: true });
+  const invoice = { company_id: "company", invoice_date: "2026-01-01", customer_name: "Customer",
+    total: 118, amount_received: 40, status: "POSTED", collection_status: "PARTIAL" };
+  h.requests.invoices[0].resolve({ items: [
+    { ...invoice, id: "gst", invoice_number: "GST", test_sales_gst_voucher_id: "voucher" },
+    { ...invoice, id: "legacy", invoice_number: "LEGACY" },
+    { ...invoice, id: "service", invoice_number: "SERVICE", sales_gl_voucher_id: "voucher-2" },
+    { ...invoice, id: "unpaid", invoice_number: "UNPAID", amount_received: 0, test_sales_gst_voucher_id: "voucher-3" },
+  ] });
+  await flush();
+  const rows = nodes(h.render()).filter(node => node.type === "tr" && ["gst", "legacy", "service", "unpaid"].includes(node.key));
+  const byKey = key => rows.find(row => row.key === key);
+  for (const key of ["gst", "service"]) {
+    assert.match(JSON.stringify(byKey(key)), /Can't cancel/);
+    assert.match(JSON.stringify(byKey(key)), /refund each payment received/);
+    assert.ok(!nodes(byKey(key)).some(node => node.type === "button" && node.props.children === "Cancel Invoice"));
+  }
+  for (const key of ["legacy", "unpaid"]) {
+    assert.ok(nodes(byKey(key)).some(node => node.type === "button" && node.props.children === "Cancel Invoice"));
+  }
+});
 
 test("billing keeps quotations, invoices and audit stacked beside the creation form", () => {
   const { render } = mountBilling();

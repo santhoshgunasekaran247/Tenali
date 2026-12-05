@@ -3,9 +3,10 @@ import type {
   RefundSettlement,
   RefundSettleInput,
   RefundSummary,
+  RefundAsOfSummary,
   OperationsDashboard,
   InventoryAlert, InventoryLookups, InventoryMissingSource, InventoryMovement, InventoryReconciliation, InventoryOfferInput, InventoryProduct, InventoryProductInput, InventoryItemInput,
-  Store, StoreInput, StockTransfer, StockTransferInput,
+  Store, StoreInput, StockTransfer, StockTransferInput, PurchaseRequest, PurchaseRequestInput,
   SiteTheme,
   Attachment,
   AttachmentEntity,
@@ -17,6 +18,9 @@ import type {
   CompanyUpdateInput,
   Account,
   AccountCreateInput,
+  CardSettlementInput,
+  CardSettlementPending,
+  CardSettlementResult,
   AccountListResponse,
   AccountTransaction,
   AccountTransactionCreateInput,
@@ -27,6 +31,7 @@ import type {
   PeriodLockReopenInput,
   AccountTallyResponse,
   AccountUpdateInput,
+  AuditJournalPeriod,
   AuditJournalResponse,
   BusinessPaymentCreateInput,
   BusinessPaymentResponse,
@@ -34,6 +39,10 @@ import type {
   BorrowingEntryCreateInput,
   BorrowingListResponse,
   BorrowingSummaryResponse,
+  BooksStartPreview,
+  BooksStatus,
+  LoanSide,
+  LoanTerm,
   CatalogHomeResponse,
   CatalogStorefrontPreviewResponse,
   CatalogListResponse,
@@ -61,6 +70,7 @@ import type {
   ReceivableListResponse,
   ReceivablePayment,
   ReceivablePaymentCreateInput,
+  TestGstCollectionList,
   ReceivableReminderLogListResponse,
   ReceivableReminderUpdateInput,
   ReceivableStatusUpdateInput,
@@ -76,7 +86,7 @@ import type {
 import { tenantFetch } from "./features/tenantTransport";
 
 export const API_BASE = "/api";
-export type BulkKind = "products" | "variants" | "hsn" | "parties" | "brands" | "categories" | "images";
+export type BulkKind = "products" | "variants" | "hsn" | "parties" | "brands" | "categories" | "images" | "purchases";
 export type BulkJob = { id: string; kind: BulkKind; processed: number; total: number; success?: number; failures?: number; completed: boolean;
   created_at: string; expires_at: string };
 export const API_RESULT_EVENT = "tenali-api-result";
@@ -185,6 +195,7 @@ export const api = {
     if (toDate) params.set("to_date", toDate);
     return request<{items:RefundSettlement[];summary:RefundSummary;next_cursor?:string|null}>(`/settlements/refunds${params.size ? `?${params}` : ""}`);
   },
+  refundSummaryAsOf:(asOf:string)=>request<RefundAsOfSummary>(`/settlements/refunds/as-of?${new URLSearchParams({as_of:asOf})}`),
   settleRefund:(id:string,payload:RefundSettleInput)=>request<{id:string;status:string}>(`/settlements/refunds/${encodeURIComponent(id)}/settle`,{method:"POST",body:JSON.stringify(payload)}),
   deletionPreview: (kind: DeletionKind, id: string | null, cascade = false) => request<DeletionPreview>(`/company/deletions/preview?${new URLSearchParams({ kind, cascade: String(cascade), ...(id ? { id } : {}) })}`),
   deleteTransaction: (payload: DeletionRequest) => request<DeletionResult>("/company/deletions", { method: "POST", body: JSON.stringify(payload) }),
@@ -219,12 +230,20 @@ export const api = {
   inventorySaveOffer: (product: string, payload: InventoryOfferInput, id?: string) => request<InventoryProduct>(`/inventory/products/${encodeURIComponent(product)}/offers${id ? `/${encodeURIComponent(id)}` : ""}`, {method:id ? "PUT" : "POST",body:JSON.stringify(payload)}),
   inventoryBulkMap: (vendor_id: string, product_ids: string[]) => request<{mapped_count:number}>("/inventory/products/vendor-mappings", {method:"POST",body:JSON.stringify({vendor_id,product_ids})}),
   stores: (includeInactive = true) => request<{items:Store[]}>("/stores?include_inactive=" + includeInactive),
-  saveStore: (payload: StoreInput, id?: string) => request<Store>(`/stores${id ? `/${encodeURIComponent(id)}` : ""}`, {method: id ? "PUT" : "POST", body: JSON.stringify(payload)}),
+  purchaseRequests: (filters: { store_id?: string; status?: string } = {}) => {
+    const params = new URLSearchParams(Object.entries(filters).filter(([, value]) => value) as [string, string][]);
+    return request<{items:PurchaseRequest[]}>(`/purchases/requests${params.size ? `?${params}` : ""}`);
+  },
+  createPurchaseRequest: (payload: PurchaseRequestInput) => request<PurchaseRequest>("/purchases/requests", {method: "POST", body: JSON.stringify(payload)}),
+  decidePurchaseRequest: (id: string, decision: "approve" | "reject", note?: string) => request<PurchaseRequest>(`/purchases/requests/${encodeURIComponent(id)}/decision`, {method: "POST", body: JSON.stringify({decision, note: note || null})}),
+  cancelPurchaseRequest: (id: string) => request<PurchaseRequest>(`/purchases/requests/${encodeURIComponent(id)}/cancel`, {method: "POST"}),
+  linkPurchaseRequest: (id: string, purchase_id: string) => request<PurchaseRequest>(`/purchases/requests/${encodeURIComponent(id)}/purchase`, {method: "POST", body: JSON.stringify({purchase_id})}),
+  saveStore: (payload: StoreInput, id?: string, createMoneyAccounts = true) => request<Store>(`/stores${id ? `/${encodeURIComponent(id)}` : createMoneyAccounts ? "" : "?create_money_accounts=false"}`, {method: id ? "PUT" : "POST", body: JSON.stringify(payload)}),
   setDefaultStore: (id: string) => request<Store>(`/stores/${encodeURIComponent(id)}/default`, {method: "POST"}),
   stockTransfers: () => request<{items:StockTransfer[]}>("/inventory/transfers"),
   createStockTransfer: (payload: StockTransferInput) => request<StockTransfer>("/inventory/transfers", {method: "POST", body: JSON.stringify(payload)}),
   reverseStockTransfer: (id: string, notes: string) => request<StockTransfer>(`/inventory/transfers/${encodeURIComponent(id)}/reverse`, {method: "POST", body: JSON.stringify({notes})}),
-  inventoryAdjustStock: (product: string, payload: {store_id?:string|null;variant_id:string|null;direction:"IN"|"OUT";quantity:number;notes:string;idempotency_key?:string}) => request<InventoryProduct>(`/inventory/products/${encodeURIComponent(product)}/stock`, {method:"POST",body:JSON.stringify(payload)}),
+  inventoryAdjustStock: (product: string, payload: {store_id?:string|null;variant_id:string|null;direction:"IN"|"OUT";quantity:number;notes:string;idempotency_key?:string;unit_cost?:number}) => request<InventoryProduct>(`/inventory/products/${encodeURIComponent(product)}/stock`, {method:"POST",body:JSON.stringify(payload)}),
   inventoryMovements: (product: string, pageSize?: number, cursor?: string | null) => {
     const params = new URLSearchParams();
     if (pageSize !== undefined) params.set("page_size", String(pageSize));
@@ -294,11 +313,12 @@ export const api = {
     })) }),
   }),
   home: () => request<CatalogHomeResponse>("/catalog/home"),
-  async list(filters?: { brand?: string; category?: string; search?: string }) {
+  async list(filters?: { brand?: string; category?: string; search?: string; label?: string }) {
     const params = new URLSearchParams();
     if (filters?.brand) params.set("brand", filters.brand);
     if (filters?.category) params.set("category", filters.category);
     if (filters?.search) params.set("search", filters.search);
+    if (filters?.label) params.set("label", filters.label);
     const qs = params.toString();
     return request<CatalogListResponse>(`/catalog/list${qs ? `?${qs}` : ""}`);
   },
@@ -331,16 +351,26 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
-  async accounts(filters?: { active_only?: boolean }) {
+  async accounts(filters?: { active_only?: boolean; store_id?: string }) {
     const params = new URLSearchParams();
     if (typeof filters?.active_only === "boolean") {
       params.set("active_only", String(filters.active_only));
     }
+    if (filters?.store_id) params.set("store_id", filters.store_id);
     const qs = params.toString();
     return request<AccountListResponse>(`/accounts${qs ? `?${qs}` : ""}`);
   },
   createAccount(payload: AccountCreateInput) {
     return request<Account>("/accounts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  cardSettlements(asOf?: string) {
+    return request<CardSettlementPending>(`/accounts/card-settlements${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ""}`);
+  },
+  settleCardPayments(payload: CardSettlementInput) {
+    return request<CardSettlementResult>("/accounts/card-settlements", {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -387,7 +417,7 @@ export const api = {
     return request<AccountTallyResponse>(`/accounts/tally${qs ? `?${qs}` : ""}`);
   },
   async accountAuditJournal(filters?: {
-    period?: "daily" | "weekly" | "monthly" | "yearly";
+    period?: AuditJournalPeriod;
     from_date?: string;
     to_date?: string;
     category?: string;
@@ -469,7 +499,7 @@ export const api = {
     return response.blob();
   },
   async exportAccountJournalCsv(filters?: {
-    period?: "daily" | "weekly" | "monthly" | "yearly";
+    period?: AuditJournalPeriod;
     from_date?: string;
     to_date?: string;
     category?: string;
@@ -513,6 +543,33 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+  booksStatus() {
+    return request<BooksStatus>("/company/books");
+  },
+  openBooks() {
+    return request<BooksStatus>("/company/books/open", { method: "POST" });
+  },
+  prepareBooks() {
+    return request<BooksStatus>("/company/books/prepare", { method: "POST" });
+  },
+  finishBooks() {
+    return request<BooksStatus>("/company/books/finish", { method: "POST" });
+  },
+  booksStartPreview() {
+    return request<BooksStartPreview>("/company/books/start-preview");
+  },
+  startBooks(confirmation: string) {
+    return request<BooksStatus>("/company/books/start", { method: "POST", body: JSON.stringify({ confirmation }) });
+  },
+  loanTerms() {
+    return request<{ items: LoanTerm[] }>("/settlements/loan-terms");
+  },
+  saveLoanTerms(payload: { party_id: string; side: LoanSide; annual_rate: number; monthly_instalment?: number | null; start_date?: string | null; notes?: string | null }) {
+    return request<LoanTerm>("/settlements/loan-terms", { method: "PUT", body: JSON.stringify(payload) });
+  },
+  recordLoanInstalment(payload: { party_id: string; side: LoanSide; account_id: string; principal: number; interest: number; payment_date?: string; idempotency_key: string; notes?: string }) {
+    return request<unknown>("/settlements/loan-instalments", { method: "POST", body: JSON.stringify(payload) });
+  },
   createBusinessPayment(payload: BusinessPaymentCreateInput) {
     return request<BusinessPaymentResponse>("/accounts/business-payments", {
       method: "POST",
@@ -550,6 +607,13 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload),
       }
+    );
+  },
+  testGstCollections(receivableId: string, cursor?: string | null) {
+    const query = new URLSearchParams({ page_size: "25" });
+    if (cursor) query.set("cursor", cursor);
+    return request<TestGstCollectionList>(
+      `/collections/receivables/${encodeURIComponent(receivableId)}/test-gst-collections?${query}`
     );
   },
   updateReceivable(receivableId: string, payload: ReceivableStatusUpdateInput) {
@@ -678,13 +742,14 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
-  async exportPurchaseRegisterCsv(filters?: { from_date?: string; to_date?: string; all_dates?: boolean; payment_status?: string; store_id?: string }) {
+  async exportPurchaseRegisterCsv(filters?: { from_date?: string; to_date?: string; all_dates?: boolean; payment_status?: string; store_id?: string; entered_gst_only?: boolean }) {
     const params = new URLSearchParams();
     if (filters?.from_date) params.set("from_date", filters.from_date);
     if (filters?.to_date) params.set("to_date", filters.to_date);
     if (filters?.all_dates) params.set("all_dates", "true");
     if (filters?.payment_status) params.set("payment_status", filters.payment_status);
     if (filters?.store_id) params.set("store_id", filters.store_id);
+    if (filters?.entered_gst_only) params.set("entered_gst_only", "true");
     const qs = params.toString();
     const response = await tenantFetch(
       `${API_BASE}/purchases/reports/purchase-register/export${qs ? `?${qs}` : ""}`

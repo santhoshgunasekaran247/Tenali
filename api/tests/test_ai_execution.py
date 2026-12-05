@@ -609,7 +609,7 @@ class ExecutionDatabaseTests(AIDatabaseFixture):
             self.service(db)
             before=db.execute(text("select count(*) from products")).scalar_one()
             normalized,report=document_preview(db,company,"purchase_create",{"vendor_party_id":party,"store_id":store,
-                "purchase_date":"2026-11-08","received_now":True,"lines":[
+                "bill_number":"SYN-PREVIEW-1","purchase_date":"2026-11-08","received_now":True,"lines":[
                     {"product_id":product,"description":"unknown","hsn":"7408","quantity":"2","rate":"100"},
                     {"new_product":True,"description":"Synthetic new preview only","hsn":"7408","quantity":"1","rate":"100"}]})
             self.assertEqual(report["total"],"354.00")
@@ -645,6 +645,7 @@ class ExecutionDatabaseTests(AIDatabaseFixture):
             with self.assertRaises(HTTPException):
                 MediaService(assistant).attachments(conversation["id"], [file["id"]])
 
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic-test-key", "OPENAI_ALLOWED_MODELS": "fixture-model"})
     def test_every_operational_adapter_posts_and_high_impact_is_separate(self):
         from app.schemas.inventory import ProductInput
         from app.services.inventory_service import InventoryService
@@ -688,11 +689,12 @@ class ExecutionDatabaseTests(AIDatabaseFixture):
                 "notes":"Synthetic transfer","lines":[{"product_id":product,"quantity":"2"}]})
             line = {"product_id":product,"description":"Synthetic wire","hsn":"7408","quantity":"2","rate":"100","price_includes_gst":False}
             purchase = str(post("purchase_create", {"store_id":store,"vendor_party_id":party,"purchase_date":"2026-11-08",
-                "received_now":True,"lines":[line]})["id"])
+                "bill_number":"SYN-PURCHASE-1","received_now":True,"lines":[line]})["id"])
             bundle = post("purchase_bundle_create", {"vendor_name":"Synthetic glass vendor","create_vendor_if_missing":True,
                 "product_name":"Synthetic glass tumbler","quantity":"2","rate":"10","hsn":"7408","gst_rate":"18",
                 "price_includes_gst":True,"selling_price":"15","store_id":store,"purchase_date":"2026-11-08",
-                "payment_mode":"Cash","account_name":"Synthetic cash","account_id":account,"fully_paid":True,
+                "bill_number":"SYN-BUNDLE-1",
+                "payment_mode":"Cash","account_id":account,"fully_paid":True,
                 "received_now":True})
             self.assertTrue(bundle["vendor_created"])
             self.assertTrue(bundle["stock_received"])
@@ -703,9 +705,21 @@ class ExecutionDatabaseTests(AIDatabaseFixture):
             self.assertTrue(product_row["is_draft"])
             self.assertEqual(db.execute(text("select quantity from stock_balances where company_id=:company and store_id=:store and product_id=(select id from products where company_id=:company and name='Synthetic glass tumbler')"),
                 {"company":company,"store":store}).scalar_one(), Decimal("2"))
+            unpaid = post("purchase_bundle_create", {"vendor_name":"Synthetic counterparty", "vendor_party_id":party,
+                "product_name":"Synthetic unpaid item", "quantity":"1", "rate":"15", "hsn":"7408",
+                "price_includes_gst":False, "store_id":store, "purchase_date":"2026-11-08",
+                "bill_number":"SYN-BUNDLE-2", "fully_paid":False, "received_now":True})
+            self.assertEqual(db.execute(text("select amount_paid from purchases where id=:id"),
+                                        {"id": unpaid["id"]}).scalar_one(), Decimal("0"))
             post("purchase_payment", {"amount":"50","account_id":account,"payment_mode":"Cash","payment_date":"2026-11-08"}, purchase)
             invoice = str(post("invoice_create", {"store_id":store,"customer_party_id":party,"invoice_date":"2026-11-08",
                 "place_of_supply":"33 - Tamil Nadu","lines":[line],"amount_received":"25","payment_mode":"Cash","account_id":account})["id"])
+            assistant, explicit, approval = self.approved(db, action="invoice_create", payload={
+                "store_id": store, "customer_party_id": party, "invoice_date": "2026-11-08",
+                "place_of_supply": "33 - Tamil Nadu", "lines": [line], "sales_gl_service_attestation": None})
+            refused = ExecutionService(assistant).execute(explicit["id"], approval)
+            self.assertEqual(refused["status"], "failed")
+            self.assertIn("attestation", refused["validation_error"])
             receivable = str(db.execute(text("select id from receivables where invoice_id=:invoice"), {"invoice":invoice}).scalar_one())
             post("collection_payment", {"amount":"50","account_id":account,"payment_mode":"Cash","payment_date":"2026-11-08"}, receivable)
             expense = str(post("expense_create", {"purpose":"expense","from_account_id":account,"amount":"10","payment_mode":"Cash",

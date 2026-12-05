@@ -13,6 +13,7 @@ from app.schemas.purchases import (
     PurchasePaymentCreate,
     PurchaseReceiptConfirm,
 )
+from app.services import books_setup
 from app.services.purchases_service import PurchasesService
 from app.services.document_cancellation import Cancellation,cancel_document
 
@@ -61,6 +62,10 @@ def create_purchase(
     db: Session = Depends(get_db),
 ):
     service = PurchasesService(db)
+    if payload.lines:
+        # A bill without item lines is an old supplier due entered during first-day setup; it is allowed.
+        company = str((db.info.get("tenant_context") or {}).get("company_id") or company_id or "")
+        books_setup.assert_books_open(db, company, "purchase")
     return service.create_purchase(company_id=company_id, payload=payload)
 
 
@@ -121,6 +126,7 @@ def export_purchase_register_csv(
     all_dates: bool = False,
     payment_status: str | None = None,
     store_id: str | None = None,
+    entered_gst_only: bool = False,
     db: Session = Depends(get_db),
 ):
     service = PurchasesService(db)
@@ -131,6 +137,7 @@ def export_purchase_register_csv(
         all_dates=all_dates,
         payment_status=payment_status,
         store_id=store_id,
+        entered_gst_only=entered_gst_only,
     )
     return Response(
         content=csv_data,

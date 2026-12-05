@@ -10,7 +10,7 @@ export function cancellationEffects(kind: CancelKind, paid: number) {
   if (paid > 0) {
     effects.push(kind === "invoice"
       ? `${rupees(paid)} received will be reversed (nothing is deleted) and listed under Refund settlements as money to pay back to the customer.`
-      : `${rupees(paid)} paid will be reversed (nothing is deleted) and listed under Refund settlements as money the vendor must return.`);
+      : `${rupees(paid)} paid will be reversed (nothing is deleted) and listed under Refund settlements as money the supplier must return.`);
     effects.push("Confirm each refund there once the money has actually moved, choosing the account and mode used.");
   }
   return effects;
@@ -23,4 +23,4 @@ export function canConfirmCancel({ reason, paid, acknowledged, typed, number }:
 }
 
 export const refundDirectionLabel = (direction: "PAY_CUSTOMER" | "RECEIVE_VENDOR") =>
-  direction === "PAY_CUSTOMER" ? "Pay back to customer" : "Receive back from vendor";
+  direction === "PAY_CUSTOMER" ? "Pay back to customer" : "Receive back from supplier";

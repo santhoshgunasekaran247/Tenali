@@ -24,7 +24,9 @@ def audit_events(company_id:UUID|None=None,from_date:date|None=None,to_date:date
     if page_size is not None and from_date and to_date and from_date > to_date:
         raise HTTPException(422, "from_date cannot be after to_date")
     company=CompanyService(db).get(str(company_id) if company_id else None)
-    query="""select id,action,entity_type,entity_id,old_value,new_value,created_at,user_id,actor_user_id from audit_events
+    visible = db.execute(text("select to_regclass('public.tenali_visible_audit_events')")).scalar_one_or_none()
+    source = "public.tenali_visible_audit_events" if visible else "public.audit_events"
+    query=f"""select id,action,entity_type,entity_id,old_value,new_value,created_at,user_id,actor_user_id from {source}
         where company_id=:company"""
     params={'company':str(company['id']),'from_date':from_date,'to_date':to_date,'limit':limit,'offset':offset}
     if page_size is not None:

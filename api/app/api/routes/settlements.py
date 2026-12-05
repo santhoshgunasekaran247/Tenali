@@ -13,8 +13,12 @@ from app.schemas.settlements import (
 )
 from app.services.refund_settlements import RefundSettle, RefundSettlementsService
 from app.services.settlements_service import SettlementsService
+from app.api.routes.borrowing_gl_review import config_router as borrowing_gl_config_router
+from app.api.routes.borrowing_gl_review import router as borrowing_gl_review_router
 
 router = APIRouter()
+router.include_router(borrowing_gl_review_router)
+router.include_router(borrowing_gl_config_router)
 
 
 @router.get("/refunds")
@@ -26,6 +30,11 @@ def list_refunds(status: str | None = None, page_size: int | None = Query(None, 
     if from_date and to_date and from_date > to_date:
         raise HTTPException(422, "from_date cannot be after to_date")
     return RefundSettlementsService(db).list(status, page_size=page_size, cursor=cursor, from_date=from_date, to_date=to_date)
+
+
+@router.get("/refunds/as-of")
+def refund_summary_as_of(as_of: date, db: Session = Depends(get_db)):
+    return RefundSettlementsService(db).summary_as_of(as_of)
 
 
 @router.post("/refunds/{settlement_id}/settle")

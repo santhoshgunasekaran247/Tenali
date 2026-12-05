@@ -4,7 +4,8 @@ import { tenantFetch } from "./tenantTransport";
 
 export type CursorPage<T> = { items: T[]; next_cursor: string | null };
 export type MasterEntry = { id: string; name: string; code: string; description: string | null; is_active: boolean };
-export type TeamMember = { id: string; email: string; display_name: string; role: string; is_active: boolean; store_ids: string[] | null; modules: string[] | null };
+export type TeamMember = { id: string; email: string; display_name: string; role: string; is_active: boolean; store_ids: string[] | null; modules: string[] | null;
+  role_id?: string | null; role_key?: string | null; role_name?: string | null; default_store_id?: string | null };
 
 function query(size: number, cursor: string | null, search: string) {
   const params = new URLSearchParams({ page_size: String(size), search });

@@ -10,7 +10,7 @@ import { MARKETPLACE_IMAGES } from "./marketplaceImages";
 import { BOUTIQUE_IMAGES } from "./boutiqueImages";
 import { HERITAGE_IMAGES, SUPERMARKET_IMAGES, JEWELLERY_IMAGES } from "./themeImages";
 import { BrandCard } from "./components/BrandCard";
-import { hasStorefrontLinkOverride, storefrontLink, storefrontSectionId as sectionId } from "./storefrontLinks";
+import { hasStorefrontLinkOverride, sectionViewAllHref, storefrontLink, storefrontSectionId as sectionId } from "./storefrontLinks";
 
 type Theme = Exclude<StorefrontTemplate, "current">;
 
@@ -317,7 +317,7 @@ export function StorefrontThemeHome({
           {section.description ? <p>{section.description}</p> : null}
           {section.image_url ? <img className="storefront-section-image" src={toAssetUrl(section.image_url)} alt="" loading="lazy" /> : null}
           </div>
-          <Link {...link("section.view_all", section.section_type === "brands" ? "/brand?view=brands" : "/brand?category=all", "View all →", section.section_key)} />
+          <Link {...link("section.view_all", sectionViewAllHref(section), "View all →", section.section_key)} />
         </header>
         {section.section_type === "products" ? (
           <ProductSection template={template} section={section} phone={phone}

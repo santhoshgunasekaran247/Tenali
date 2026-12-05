@@ -14,10 +14,21 @@ from sqlalchemy.orm import Session
 from app.schemas.inventory import BulkVendorMapping, ExternalMovementSource, ProductInput, ProductMerge, ReorderReminder, StockAdjustment, StockTransferCreate, VariantInput, VendorOfferInput
 from app.services.access import allowed_stores
 from app.services.inventory_pricing import resolve_catalog_price
-from app.services.period_lock_service import assert_period_open
+from app.services.period_lock_service import assert_period_open, lock_period_for_write
 from app.services.posting_service import replay_posting, finish_posting, request_hash
 from app.services.object_storage import FileStore, portable_image_url
 from app.services.pagination import cursor_page, decode_cursor
+
+
+def draft_has_books_stock(db, company_id: str, draft_id: str) -> bool:
+    """Books-on stock carries a value, so a draft with stock history is merged by moving its valued stock instead of
+    rewriting posted documents."""
+    from app.services.inventory_valuation_transfer import is_test_inventory_fenced
+    if not is_test_inventory_fenced(db, company_id):
+        return False
+    params = {"company": company_id, "draft": str(draft_id)}
+    return bool(db.execute(text("""select exists(select 1 from stock_movements where company_id=:company and product_id=:draft)
+            or exists(select 1 from stock_balances where company_id=:company and product_id=:draft)"""), params).scalar())
 
 
 class InventoryService:
@@ -460,6 +471,7 @@ class InventoryService:
         target_id = str(payload.target_product_id)
         if target_id == draft_id:
             raise HTTPException(422, "Choose a different product to merge into")
+        lock_period_for_write(self.db, self.company_id, "Product merge")
         draft = self._product(draft_id, lock=True)
         if not draft.get("is_draft"):
             raise HTTPException(422, "Only draft products can be merged into another product")
@@ -476,6 +488,18 @@ class InventoryService:
         if self.db.execute(text("select 1 from product_variants where product_id=:product limit 1"), {"product": draft_id}).scalar_one_or_none():
             raise HTTPException(422, "A draft with variants cannot be merged")
         params = {"draft": draft_id, "target": target_id, "variant": variant_id, "company": self.company_id}
+        if draft_has_books_stock(self.db, self.company_id, draft_id):
+            # Posted bills, sales and stock history stay on the draft; its valued stock moves to the target pool.
+            self.db.execute(text("select * from public.merge_draft_product_stock(:company,:draft,:target,cast(:variant as uuid))"),
+                            params)
+            self.db.execute(text("update enquiries set product_id=:target, variant_id=cast(:variant as uuid) where product_id=:draft"),
+                            params)
+            self._merge_vendor_details(draft, params)
+            self.db.execute(text("""update products set is_draft=false, is_active=false, updated_at=now()
+                where id=:draft and company_id=:company"""), params)
+            if commit:
+                self.db.commit()
+            return self.detail(target_id)
 
         for balance in self.db.execute(text("""select id,store_id,quantity from stock_balances
             where company_id=:company and product_id=:draft for update"""), params).mappings().all():
@@ -505,6 +529,14 @@ class InventoryService:
                 if repoint(lines):
                     self.db.execute(text(f"update {table} set {column}=cast(:lines as jsonb) where id=:id"), {"id": row["id"], "lines": json.dumps(lines)})
 
+        self._merge_vendor_details(draft, params)
+        self.db.execute(text("delete from products where id=:draft and company_id=:company"), params)
+        if commit:
+            self.db.commit()
+        return self.detail(target_id)
+
+    def _merge_vendor_details(self, draft: dict, params: dict) -> None:
+        target_id, variant_id = params["target"], params["variant"]
         for offer in self.db.execute(text("select id,vendor_id from vendor_contributions where product_id=:draft"), params).mappings().all():
             taken = self.db.execute(text("""select 1 from vendor_contributions where product_id=:target
                 and variant_id is not distinct from cast(:variant as uuid) and vendor_id=:vendor limit 1"""),
@@ -522,10 +554,6 @@ class InventoryService:
         if draft.get("hsn_code"):
             self.db.execute(text("update products set hsn_code=:hsn, updated_at=now() where id=:target and coalesce(hsn_code,'')=''"),
                             {**params, "hsn": draft["hsn_code"]})
-        self.db.execute(text("delete from products where id=:draft and company_id=:company"), params)
-        if commit:
-            self.db.commit()
-        return self.detail(target_id)
 
     def preview_product_deletion(self, product_id: str) -> dict:
         identity = self.db.info.get("tenant_context", {})
@@ -549,10 +577,13 @@ class InventoryService:
         return {"id": product_id, "can_delete": True, "confirm_text": self._product(product_id)["name"]}
 
     def delete_product(self, product_id: str, *, commit: bool = True) -> dict:
+        lock_period_for_write(self.db, self.company_id, "Product deletion")
         self.preview_product_deletion(product_id)
         params = {"product": product_id, "company": self.company_id}
         try:
-            self.db.execute(text("delete from stock_balances where product_id=:product and company_id=:company"), params)
+            # Statement triggers fence inventory tables once the books are on, so skip the no-op delete.
+            if self.db.execute(text("select 1 from stock_balances where product_id=:product and company_id=:company limit 1"), params).first():
+                self.db.execute(text("delete from stock_balances where product_id=:product and company_id=:company"), params)
             self.db.execute(text("delete from vendor_contributions where product_id=:product"), params)
             self.db.execute(text("delete from products where id=:product and company_id=:company"), params)
             if commit:
@@ -634,6 +665,12 @@ class InventoryService:
     def adjust_stock(self, product_id: str, payload: StockAdjustment, commit: bool = True, reference_type: str = "manual_inventory",
                      reference_id: str | None = None, store_id: str | None = None, movement_type: str | None = None) -> dict:
         from app.services.stores_service import stock_store
+        if reference_type == "manual_inventory":
+            lock_period_for_write(self.db, self.company_id, "Manual inventory adjustment")
+            from app.services.inventory_valuation_transfer import is_test_inventory_fenced
+            if is_test_inventory_fenced(self.db, self.company_id):
+                raise HTTPException(422, "Your books are on, so stock can't be added or removed by hand. "
+                                         "Add stock with a purchase bill and move it between stores with a stock transfer.")
         self._product(product_id, lock=True)
         store = stock_store(self.db, self.company_id, store_id or (str(payload.store_id) if payload.store_id else None))
         store_id = str(store["id"])
@@ -665,10 +702,11 @@ class InventoryService:
                             {"company": self.company_id, "store": store_id, "product": product_id, "variant": variant_id, "quantity": new_total})
         movement = movement_type or ("SALE" if reference_type in {"invoice", "shop_order"} else "PURCHASE" if reference_type == "purchase_receipt"
                                      else f"ADJUSTMENT_{payload.direction}")
-        self.db.execute(text("""insert into stock_movements(company_id,store_id,product_id,variant_id,movement_type,quantity,notes,reference_type,reference_id)
-            values(:company,:store,:product,:variant,:movement,:quantity,:notes,:reference_type,:reference_id)"""),
+        unit_value = payload.unit_cost if payload.direction == "IN" and reference_type == "manual_inventory" else None
+        self.db.execute(text("""insert into stock_movements(company_id,store_id,product_id,variant_id,movement_type,quantity,notes,reference_type,reference_id,unit_value)
+            values(:company,:store,:product,:variant,:movement,:quantity,:notes,:reference_type,:reference_id,:unit_value)"""),
             {"company": self.company_id, "store": store_id, "product": product_id, "variant": variant_id, "movement": movement, "quantity": payload.quantity,
-             "notes": payload.notes, "reference_type": reference_type, "reference_id": reference_id})
+             "notes": payload.notes, "reference_type": reference_type, "reference_id": reference_id, "unit_value": unit_value})
         result = self.detail(product_id)
         if commit:
             finish_posting(self.db, self.company_id, f"stock:{product_id}", payload, result)
@@ -682,8 +720,16 @@ class InventoryService:
             {"company": self.company_id, "store": store_id, "product": product_id, "variant": variant_id}).scalar_one()
         return Decimal(str(balance)) - reserved_stock(self.db, self.company_id, product_id, variant_id, store_id, exclude_order)
 
-    def transfer_stock(self, payload: StockTransferCreate, *, commit: bool = True, reversal_of_transfer_id: str | None = None) -> dict:
+    def transfer_stock(
+        self,
+        payload: StockTransferCreate,
+        *,
+        commit: bool = True,
+        reversal_of_transfer_id: str | None = None,
+        write_authorizer=None,
+    ) -> dict:
         from app.services.stores_service import stock_store
+        lock_period_for_write(self.db, self.company_id, "Stock transfer")
         cached = replay_posting(self.db, self.company_id, "stock_transfer", payload)
         if cached is not None:
             return cached
@@ -700,6 +746,8 @@ class InventoryService:
              "lines": json.dumps([line.model_dump(mode="json") for line in payload.lines]),
              "actor": (self.db.info.get("tenant_context") or {}).get("user_id"), "reversal": reversal_of_transfer_id}).mappings().one()
         transfer_id = str(row["id"])
+        if write_authorizer is not None:
+            write_authorizer(transfer_id)
         for line in sorted(payload.lines, key=lambda item: (str(item.product_id), str(item.variant_id or ""))):
             note = f"Transfer {source['code']} -> {target['code']}: {payload.notes}"
             movement_out = StockAdjustment(variant_id=line.variant_id, direction="OUT", quantity=line.quantity, notes=note)
@@ -714,7 +762,7 @@ class InventoryService:
             self.db.commit()
         return result
 
-    def reverse_transfer(self, transfer_id: str, notes: str, *, commit: bool = True) -> dict:
+    def reverse_transfer(self, transfer_id: str, notes: str, *, commit: bool = True, write_authorizer=None) -> dict:
         from app.schemas.inventory import StockTransferCreate, StockTransferLine
         original = self.transfer_detail(transfer_id)
         if original["reversal_of_transfer_id"]:
@@ -726,7 +774,8 @@ class InventoryService:
             notes=notes, reference=original["reference"], idempotency_key=f"reverse:{transfer_id}",
             lines=[StockTransferLine(**line) for line in original["lines"]],
         )
-        result = self.transfer_stock(payload, commit=False, reversal_of_transfer_id=transfer_id)
+        result = self.transfer_stock(payload, commit=False, reversal_of_transfer_id=transfer_id,
+                                     write_authorizer=write_authorizer)
         if commit:
             self.db.commit()
         return self.transfer_detail(str(result["id"]))
@@ -888,6 +937,7 @@ class InventoryService:
         Quantities and balances are never changed; only the source attribution and notes are updated,
         and only when the referenced invoice/purchase is actually missing.
         """
+        lock_period_for_write(self.db, self.company_id, "Movement attribution")
         missing = {str(row["id"]) for row in self.missing_movement_sources(movement_id=movement_id)["items"]}
         if movement_id not in missing:
             raise HTTPException(422, "Only movements whose source document is missing can be re-attributed")

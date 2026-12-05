@@ -22,7 +22,7 @@ class FinanceInputTests(unittest.TestCase):
         identifier = str(uuid4())
         constructors = (
             lambda value: InvoiceCreate(customer_party_id=identifier, total=value),
-            lambda value: PurchaseCreate(vendor_party_id=identifier, total=value),
+            lambda value: PurchaseCreate(bill_number="SUP-FI-25", vendor_party_id=identifier, total=value),
             lambda value: ReceivableCreate(party_id=identifier, amount_due=value),
             lambda value: ReceivablePaymentCreate(amount=value, account_id=identifier,
                                                   payment_mode="bank", idempotency_key="key"),
@@ -176,7 +176,7 @@ class FinanceIntegrityTests(unittest.TestCase):
         from app.schemas.purchases import PurchaseCreate, PurchasePaymentCreate
 
         purchase = self.purchases.create_purchase(
-            self.company, PurchaseCreate(vendor_party_id=self.party, subtotal=100, purchase_date=date(2026, 9, 10)))
+            self.company, PurchaseCreate(bill_number="SUP-FI-179", vendor_party_id=self.party, subtotal=100, purchase_date=date(2026, 9, 10)))
         purchase_id = str(purchase["id"])
         for _ in range(3):
             self.purchases.add_purchase_payment(
@@ -257,6 +257,8 @@ class FinanceIntegrityTests(unittest.TestCase):
                 insert into audit_events(company_id, action, entity_type, entity_id, created_at)
                 values(:company, 'PAGING_TEST', 'test', :id, :created)
             """), {"company": self.company, "id": str(uuid4()), "created": timestamp})
+        # Runtime reads audit history through a view scoped by the tenant setting (revision 087).
+        self.db.execute(self.text("select set_config('app.tenant_id', :company, true)"), {"company": self.company})
         with patch("app.api.routes.reports.CompanyService") as service:
             service.return_value.get.return_value = {"id": self.company}
             page = audit_events(company_id=None, from_date=date(2026, 9, 10), to_date=date(2026, 9, 10),
@@ -437,7 +439,7 @@ class FinanceIntegrityTests(unittest.TestCase):
                 str(transaction), self.company, TransactionReverseCreate(transaction_date=date(2026, 9, 9))
             )
         purchase = self.purchases.create_purchase(
-            self.company, PurchaseCreate(vendor_party_id=self.party, subtotal=100, purchase_date=date(2026, 9, 10))
+            self.company, PurchaseCreate(bill_number="SUP-FI-440", vendor_party_id=self.party, subtotal=100, purchase_date=date(2026, 9, 10))
         )
         with self.assertRaises(HTTPException):
             self.purchases.add_purchase_payment(
@@ -593,7 +595,7 @@ class FinanceIntegrityTests(unittest.TestCase):
         from app.services.masters_service import MastersService
 
         MastersService(self.db).create_hsn(HsnMasterCreate(code="8516", description="Test", gst_rate=18), self.company)
-        payload = PurchaseCreate(
+        payload = PurchaseCreate(bill_number="SUP-FI-596",
             vendor_party_id=self.party,
             idempotency_key=str(uuid4()),
             lines=[{"description": "Test item", "hsn": "8516", "quantity": 2, "rate": 50}],
@@ -601,7 +603,7 @@ class FinanceIntegrityTests(unittest.TestCase):
         first = self.purchases.create_purchase(self.company, payload)
         replay = self.purchases.create_purchase(
             self.company,
-            PurchaseCreate(
+            PurchaseCreate(bill_number="SUP-FI-596",
                 vendor_party_id=self.party,
                 idempotency_key=payload.idempotency_key,
                 lines=[{"description": "Test item", "hsn": "8516", "quantity": 2, "rate": 50}],
@@ -616,12 +618,12 @@ class FinanceIntegrityTests(unittest.TestCase):
 
         for create, payload in (
             (self.billing.create_invoice, InvoiceCreate(customer_party_id=self.party, subtotal=100, gst_total=18, total=1)),
-            (self.purchases.create_purchase, PurchaseCreate(vendor_party_id=self.party, subtotal=100, gst_total=18, total=1)),
+            (self.purchases.create_purchase, PurchaseCreate(bill_number="SUP-FI-619", vendor_party_id=self.party, subtotal=100, gst_total=18, total=1)),
             (self.billing.create_invoice, InvoiceCreate(customer_party_id=self.party, subtotal="999999999999.99", gst_total="0.01")),
-            (self.purchases.create_purchase, PurchaseCreate(vendor_party_id=self.party, subtotal="999999999999.99", gst_total="0.01")),
+            (self.purchases.create_purchase, PurchaseCreate(bill_number="SUP-FI-621", vendor_party_id=self.party, subtotal="999999999999.99", gst_total="0.01")),
             (self.billing.create_invoice, InvoiceCreate(customer_party_id=self.party, subtotal=100, amount_received=1,
                                                        account_id=self.account["id"], payment_mode=" ")),
-            (self.purchases.create_purchase, PurchaseCreate(vendor_party_id=self.party, subtotal=100, amount_paid=1,
+            (self.purchases.create_purchase, PurchaseCreate(bill_number="SUP-FI-624", vendor_party_id=self.party, subtotal=100, amount_paid=1,
                                                             account_id=self.account["id"], payment_mode=" ")),
         ):
             with self.subTest(payload=type(payload).__name__):
@@ -637,8 +639,12 @@ class FinanceIntegrityTests(unittest.TestCase):
         receivable = self.collections.create_receivable(
             self.company, ReceivableCreate(party_id=self.party, amount_due=100)
         )
+        from app.schemas.masters import HsnMasterCreate
+        from app.services.masters_service import MastersService
+
+        MastersService(self.db).create_hsn(HsnMasterCreate(code="8516", description="Test", gst_rate=18), self.company)
         inventory = InventoryService(self.db, self.company)
-        product = inventory.save_product(ProductInput(name="Locked stock fixture"))
+        product = inventory.save_product(ProductInput(name="Locked stock fixture", hsn_code="8516"))
         self.db.execute(
             self.text("""insert into accounting_period_locks(company_id, period_start, period_end)
                 values(:company, :today, :today)"""),
@@ -662,8 +668,12 @@ class FinanceIntegrityTests(unittest.TestCase):
         from app.schemas.inventory import ProductInput, StockAdjustment
         from app.services.inventory_service import InventoryService
 
+        from app.schemas.masters import HsnMasterCreate
+        from app.services.masters_service import MastersService
+
+        MastersService(self.db).create_hsn(HsnMasterCreate(code="8516", description="Test", gst_rate=18), self.company)
         inventory = InventoryService(self.db, self.company)
-        product = inventory.save_product(ProductInput(name="Reconciliation fixture"))
+        product = inventory.save_product(ProductInput(name="Reconciliation fixture", hsn_code="8516"))
         product_id = str(product["id"])
         inventory.adjust_stock(
             product_id, StockAdjustment(direction="IN", quantity=2, notes="Synthetic receipt"),
@@ -754,7 +764,7 @@ class FinanceIntegrityTests(unittest.TestCase):
         inventory.save_offer(product_id, VendorOfferInput(vendor_id=self.party, mrp=150, buying_price=80))
         purchase = self.purchases.create_purchase(
             self.company,
-            PurchaseCreate(vendor_party_id=self.party, purchase_date=date(2026, 9, 1),
+            PurchaseCreate(bill_number="SUP-FI-757", vendor_party_id=self.party, purchase_date=date(2026, 9, 1),
                            lines=[{"product_id": product_id, "description": "x", "hsn": "8516",
                                    "quantity": quantity, "rate": 80}]),
         )
@@ -767,7 +777,7 @@ class FinanceIntegrityTests(unittest.TestCase):
 
         for create, payload in (
             (self.billing.create_invoice, InvoiceCreate(customer_party_id=self.party, subtotal=0)),
-            (self.purchases.create_purchase, PurchaseCreate(vendor_party_id=self.party, subtotal=0)),
+            (self.purchases.create_purchase, PurchaseCreate(bill_number="SUP-FI-770", vendor_party_id=self.party, subtotal=0)),
         ):
             with self.subTest(payload=type(payload).__name__):
                 with self.assertRaises(HTTPException) as error:
@@ -827,7 +837,7 @@ class FinanceIntegrityTests(unittest.TestCase):
         line = {"description": "Huge", "hsn": "8516", "quantity": "999999999.999", "rate": "9999999999.99"}
         for create, payload in (
             (self.billing.create_invoice, InvoiceCreate(customer_party_id=self.party, lines=[line])),
-            (self.purchases.create_purchase, PurchaseCreate(vendor_party_id=self.party, lines=[line])),
+            (self.purchases.create_purchase, PurchaseCreate(bill_number="SUP-FI-830", vendor_party_id=self.party, lines=[line])),
         ):
             with self.subTest(payload=type(payload).__name__):
                 with self.assertRaises(HTTPException) as error:

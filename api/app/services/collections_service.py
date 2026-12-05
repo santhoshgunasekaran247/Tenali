@@ -22,10 +22,14 @@ from app.services.collection_ledger import (
     receipt_totals,
     sync_receivable,
 )
-from app.services.period_lock_service import assert_period_open
+from app.services import sales_gst_test_guard, test_goods_sale
+from app.services.period_lock_service import assert_period_open, lock_period_for_write
 from app.services.runtime_schema import managed_schema
 from app.services.access import allowed_stores
 from app.services.pagination import cursor_page, decode_cursor
+from app.services.posting_service import finish_posting, replay_posting
+from app.services.payment_accounts import deposit_account
+from app.services import sales_collection_gl
 
 ALLOWED_RECEIVABLE_STATUS = {"UNPAID", "PARTIAL", "SETTLED", "BAD_DEBT"}
 
@@ -410,6 +414,41 @@ class CollectionsService:
             )
         return output.getvalue()
 
+    def list_test_gst_collections(self, receivable_id: str, company_id: str,
+                                  page_size: int, cursor: str | None = None) -> dict:
+        sales_gst_test_guard.require_collection_authorized(self.db, company_id)
+        permitted = allowed_stores((self.db.info or {}).get("tenant_context"))
+        eligible = self.db.execute(text("""
+            select r.id from receivables r
+            join invoices i on i.company_id=r.company_id and i.id=r.invoice_id
+            join test_sales_gst_links x on x.company_id=i.company_id and x.invoice_id=i.id
+            where r.company_id=:company and r.id=:receivable
+              and (cast(:stores as uuid[]) is null or i.store_id=any(cast(:stores as uuid[])))
+        """), {"company": company_id, "receivable": receivable_id, "stores": permitted}).scalar_one_or_none()
+        if not eligible:
+            raise HTTPException(404, "Test GST receivable not found")
+        boundary = decode_cursor(cursor, ("payment_date", "id"))
+        params = {"company": company_id, "receivable": receivable_id, "limit": page_size + 1}
+        condition = ""
+        if boundary:
+            condition = "and (p.payment_date,p.id) < (cast(:cursor_date as date),cast(:cursor_id as uuid))"
+            params.update(cursor_date=boundary["payment_date"], cursor_id=boundary["id"])
+        rows = self.db.execute(text(f"""
+            select p.id,p.payment_date,p.payment_mode,p.reference,p.amount,p.reversed_at,
+                   a.nickname as account_name,l.transaction_id,rev.transaction_date as reversal_date
+            from receivable_payments p
+            join test_gst_collection_links l on l.company_id=p.company_id and l.payment_id=p.id
+            join accounts a on a.company_id=p.company_id and a.id=p.account_id
+            left join account_transactions rev on rev.company_id=p.company_id
+                and rev.id=p.reversed_by_transaction_id
+            where p.company_id=:company and p.receivable_id=:receivable {condition}
+            order by p.payment_date desc,p.id desc limit :limit
+        """), params).mappings().all()
+        page = cursor_page(rows, page_size, ("payment_date", "id"))
+        for item in page["items"]:
+            item["amount"] = format(item["amount"], ".2f")
+        return page
+
     def collect_receivable(
         self, receivable_id: str, company_id: str | None, payload: ReceivablePaymentCreate, *, commit: bool = True
     ) -> dict:
@@ -423,9 +462,48 @@ class CollectionsService:
         if not payload.account_id:
             raise HTTPException(status_code=422, detail="account_id is required for collection payments")
 
+        lock_period_for_write(self.db, resolved_company_id, "Collection payment")
         receivable, invoice = lock_receivable(self.db, resolved_company_id, receivable_id)
+        if invoice:
+            test_goods_sale.require_unlinked(self.db, resolved_company_id, invoice["id"])
+        gst_collection_posting = bool(invoice and sales_gst_test_guard.linked_voucher(
+            self.db, resolved_company_id, invoice["id"]))
         if invoice and invoice["status"] == "CANCELLED":
             raise HTTPException(422, "A cancelled invoice cannot receive collections")
+        if gst_collection_posting:
+            sales_gst_test_guard.require_collection_authorized(self.db, resolved_company_id)
+        collection_posting = bool(invoice and invoice.get("sales_gl_voucher_id"))
+        if collection_posting:
+            sales_collection_gl.require_authorized(self.db, resolved_company_id)
+        operation = f"receivable_collection:{receivable['id']}"
+        cached = replay_posting(self.db, resolved_company_id, operation, payload)
+        if cached is not None:
+            payment = self.db.execute(text("""
+                select p.id,p.receivable_id,p.company_id,p.account_id,p.amount,p.payment_mode,
+                       p.idempotency_key,p.reference,p.payment_date,p.notes,p.created_at,
+                       p.reversed_at,p.reversed_by_transaction_id,
+                       (select count(*) from account_transactions t
+                        where t.company_id=p.company_id and t.source_type='receivable_payment'
+                          and t.source_id=p.id) as transaction_count,
+                       exists(select 1 from account_transactions t
+                         where t.company_id=p.company_id and t.source_type='receivable_payment'
+                           and t.source_id=p.id and t.from_account_id is null
+                           and t.to_account_id=p.account_id and t.amount=p.amount
+                           and t.transaction_date=p.payment_date
+                           and t.payment_mode=p.payment_mode and t.reference is not distinct from p.reference
+                           and not exists(select 1 from account_transactions r
+                             where r.company_id=t.company_id and r.reversal_of_transaction_id=t.id)) as active_transaction
+                from receivable_payments p
+                where p.company_id=:company and p.receivable_id=:receivable
+                  and p.idempotency_key=:key
+            """), {"company": resolved_company_id, "receivable": receivable["id"],
+                    "key": payload.idempotency_key}).mappings().first()
+            if (not payment or str(payment["id"]) != str(cached.get("id"))
+                    or payment["reversed_at"] is not None or payment["reversed_by_transaction_id"] is not None
+                    or payment["transaction_count"] != 1 or not payment["active_transaction"]):
+                raise HTTPException(409, "Collection retry cannot be confirmed; refresh payment history")
+            return {key: payment[key] for key in ("id", "receivable_id", "company_id", "account_id", "amount",
+                    "payment_mode", "idempotency_key", "reference", "payment_date", "notes", "created_at")}
         if receivable["status"] == "BAD_DEBT":
             raise HTTPException(status_code=422, detail="Cannot collect payment on bad debt")
 
@@ -442,6 +520,7 @@ class CollectionsService:
         ).scalar_one_or_none()
         if not account:
             raise HTTPException(status_code=404, detail="Collection account not found")
+        account_id = deposit_account(self.db, resolved_company_id, account_id)
 
         current_received, _ = receipt_totals(self.db, resolved_company_id, receivable, invoice)
         amount_due = Decimal(str(receivable["amount_due"]))
@@ -521,7 +600,7 @@ class CollectionsService:
         if not payment:
             raise HTTPException(status_code=409, detail="Duplicate collection submission detected")
 
-        self.db.execute(
+        transaction = self.db.execute(
             text(
                 """
                 insert into account_transactions (
@@ -549,6 +628,7 @@ class CollectionsService:
                     :source_type,
                     :source_id
                 )
+                returning id,from_account_id,to_account_id,amount,transaction_date,description
                 """
             ),
             {
@@ -563,9 +643,18 @@ class CollectionsService:
                 "source_type": "receivable_payment",
                 "source_id": str(payment["id"]),
             },
-        )
+        ).mappings().one()
+
+        if collection_posting:
+            sales_collection_gl.post(self.db, resolved_company_id, payment, transaction)
+        elif gst_collection_posting:
+            sales_gst_test_guard.post_collection(self.db, resolved_company_id, invoice["id"], payment, transaction)
+        else:
+            from app.services import books_setup
+            books_setup.post_old_due(self.db, resolved_company_id, transaction, "receivable_payment", payment["id"])
 
         sync_receivable(self.db, resolved_company_id, receivable, invoice)
+        finish_posting(self.db, resolved_company_id, operation, payload, dict(payment))
 
         if commit:
             self.db.commit()
@@ -581,7 +670,11 @@ class CollectionsService:
         if status not in ALLOWED_RECEIVABLE_STATUS:
             raise HTTPException(status_code=422, detail="Invalid status")
 
+        lock_period_for_write(self.db, resolved_company_id, "Receivable status change")
         receivable, invoice = lock_receivable(self.db, resolved_company_id, receivable_id)
+        if invoice:
+            test_goods_sale.require_unlinked(self.db, resolved_company_id, invoice["id"])
+            sales_gst_test_guard.require_unlinked(self.db, resolved_company_id, invoice["id"])
         if invoice and invoice["status"] == "CANCELLED":
             raise HTTPException(422, "A cancelled invoice cannot change collection status")
         assert_period_open(self.db, resolved_company_id, date.today(), "Changing receivable status")
@@ -589,6 +682,8 @@ class CollectionsService:
         derived_status = payment_status(Decimal(receivable["amount_due"]), received)
         reason = (payload.bad_debt_reason or "").strip()
         if status == "BAD_DEBT":
+            if invoice and invoice.get("sales_gl_voucher_id"):
+                raise HTTPException(422, "Bad debt on ledger-linked service invoices is not supported")
             if not reason:
                 raise HTTPException(422, "A bad debt reason is required")
             if derived_status == "SETTLED":

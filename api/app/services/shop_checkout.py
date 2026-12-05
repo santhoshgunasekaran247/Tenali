@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
@@ -30,12 +31,15 @@ def settings_for(db, company_id: str, require_enabled=True):
 POLICY_COLUMNS = """company_id, enabled, shipping_paise, pickup_location, prepaid_enabled, shipping_sac, shipping_gst_rate, cod_enabled,
     cod_limit, cod_approval_hours, cod_overdue_days, cod_serviceable_pincodes, pickup_enabled, pickup_hold_hours,
     pickup_reminder_hours, prepaid_hold_minutes, shipping_provider"""
+POLICY_KEYS = frozenset(column.strip() for column in POLICY_COLUMNS.split(","))
 
 
-def checkout_policy(db, company_id: str) -> dict:
+def checkout_policy(db, company_id: str, *, require_enabled=False) -> dict:
     """Policy columns only; safe to read with the tenant runtime role (credentials are not granted)."""
     row = db.execute(text(f"select {POLICY_COLUMNS} from checkout_settings where company_id=:company"),
                      {"company": company_id}).mappings().first()
+    if require_enabled and (not row or not row["enabled"]):
+        raise HTTPException(409, "Online checkout is not enabled for this store")
     if not row:
         raise HTTPException(409, "Online checkout has not been set up for this store")
     return dict(row)
@@ -163,14 +167,15 @@ def create_order(db, identity_db, company_id: str, shopper_id: str, payload):
     # Serialize retries for the same shopper as well as stock allocation across shoppers.
     db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key,0))"), {"key": company_id + ":" + shopper_id})
     request_hash = hashlib.sha256(payload.model_dump_json(exclude={"request_key"}).encode()).hexdigest()
-    existing = db.execute(text("select * from shop_orders where company_id=:company and shopper_id=:shopper and request_key=:key"),
+    existing = db.execute(text(f"select {ORDER_COLUMNS},request_hash from shop_orders where company_id=:company and shopper_id=:shopper and request_key=:key"),
                           {"company": company_id, "shopper": shopper_id, "key": payload.request_key}).mappings().first()
     if existing:
         if existing["request_hash"] != request_hash:
             raise HTTPException(409, "This checkout request was already used with different details")
         return public_order(existing)
     settings = settings_for(identity_db, company_id)
-    quote = quote_order(db, settings, company_id, payload)
+    quote = quote_order(db, {key: value for key, value in settings.items() if key in POLICY_KEYS},
+                        company_id, payload)
     total = quote["total_paise"]
     if payload.expected_total_paise != total:
         raise HTTPException(409, "The order total changed. Refresh the quote before paying.")
@@ -198,11 +203,11 @@ def create_order(db, identity_db, company_id: str, shopper_id: str, payload):
         values.update(status="cod_requested", expires=now + timedelta(hours=settings["cod_approval_hours"]))
     else:
         values.update(status="confirmed", expires=now + timedelta(hours=settings["pickup_hold_hours"]))
-    row = db.execute(text("""insert into shop_orders(id,company_id,shopper_id,request_key,request_hash,items,address,
+    row = db.execute(text(f"""insert into shop_orders(id,company_id,shopper_id,request_key,request_hash,items,address,
         subtotal_paise,shipping_paise,total_paise,provider_key_id,credentials,pickup_location,razorpay_order_id,
         status,payment_method,fulfilment_method,store_id,pickup_store_id,expires_at,shipping_provider)
         values(:id,:company,:shopper,:key,:hash,cast(:items as jsonb),cast(:address as jsonb),:subtotal,:shipping,:total,
-        :key_id,:credentials,:pickup,:provider_id,:status,:payment,:fulfilment,:store,:pickup_store,:expires,:shipping_provider) returning *"""),
+        :key_id,:credentials,:pickup,:provider_id,:status,:payment,:fulfilment,:store,:pickup_store,:expires,:shipping_provider) returning {ORDER_COLUMNS}"""),
         values).mappings().one()
     db.commit()
     identity_db.commit()
@@ -213,18 +218,61 @@ def public_order(row):
     return {key: row[key] for key in [part.strip() for part in ORDER_COLUMNS.replace("\n", "").split(",")]}
 
 
-def confirm_payment(db, company_id: str, order_id: str, payment_id: str, signature: str | None = None):
-    from app.services.shop_orders_service import post_prepaid_advance
-    row = db.execute(text("select * from shop_orders where company_id=:company and id=:id for update"),
-                     {"company": company_id, "id": order_id}).mappings().first()
+def _payment_order(db, company_id: str, order_id: str, shopper_id: str | None = None, *, lock=False):
+    query = f"select {ORDER_COLUMNS},shopper_id from shop_orders where company_id=:company and id=:id"
+    params = {"company": company_id, "id": order_id}
+    if shopper_id is not None:
+        query += " and shopper_id=:shopper"
+        params["shopper"] = shopper_id
+    if lock:
+        query += " for update"
+    row = db.execute(text(query), params).mappings().first()
     if not row:
         raise HTTPException(404, "Order not found")
+    return row
+
+
+def _require_identity_read_committed(identity_db, action: str):
+    if identity_db.execute(text("show transaction_isolation")).scalar_one() != "read committed":
+        raise HTTPException(422, f"{action} requires READ COMMITTED identity isolation")
+
+
+def _payment_credentials(identity_db, company_id: str, order_id: str, *, action="Online payment"):
+    _require_identity_read_committed(identity_db, action)
+    row = identity_db.execute(text("""select credentials from shop_orders
+        where company_id=:company and id=:id"""), {"company": company_id, "id": order_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Order not found")
+    return row["credentials"]
+
+
+def confirm_payment(db, identity_db, company_id: str, order_id: str, payment_id: str,
+                    signature: str | None = None, *, shopper_id: str | None = None,
+                    expected_order_id: str | None = None,
+                    expected_provider: tuple[str, str] | None = None):
+    from app.services.shop_orders_service import post_prepaid_advance
+    if db is identity_db:
+        raise HTTPException(500, "Payment verification requires separate database sessions")
+    row = _payment_order(db, company_id, order_id, shopper_id)
     if row["payment_method"] != "prepaid" or not row["razorpay_order_id"]:
         raise HTTPException(409, "This order is not paid online")
-    credentials = providers.decrypt_credentials(company_id, row["credentials"])
+    if expected_order_id is not None and row["razorpay_order_id"] != expected_order_id:
+        raise HTTPException(409, "Order payment details changed during verification; retry reconciliation")
+    snapshot = _payment_credentials(identity_db, company_id, order_id)
+    if expected_provider is not None and (row["razorpay_order_id"], snapshot) != expected_provider:
+        raise HTTPException(409, "Order payment details changed during verification; retry reconciliation")
+    credentials = providers.decrypt_credentials(company_id, snapshot)
     if signature:
         providers.verify_signature(credentials["razorpay_key_secret"], (row["razorpay_order_id"] + "|" + payment_id).encode(), signature)
     providers.captured_payment(credentials, row["razorpay_order_id"], payment_id, row["total_paise"])
+    verified = {key: row[key] for key in ("payment_method", "razorpay_order_id", "total_paise")}
+    from app.services.period_lock_service import lock_period_for_write
+    lock_period_for_write(db, company_id, "Online payment")
+    row = _payment_order(db, company_id, order_id, shopper_id, lock=True)
+    # Other transactions cannot change the locked row; READ COMMITTED sees their latest committed snapshot.
+    if (any(row[key] != value for key, value in verified.items())
+            or _payment_credentials(identity_db, company_id, order_id) != snapshot):
+        raise HTTPException(409, "Order payment details changed during verification; retry reconciliation")
     if row["razorpay_payment_id"]:
         if row["razorpay_payment_id"] != payment_id:
             raise HTTPException(409, "Order already has a different payment; contact the store")
@@ -236,29 +284,28 @@ def confirm_payment(db, company_id: str, order_id: str, payment_id: str, signatu
                    {"company": company_id, "id": product_id})
     # Money has been captured: record it as a customer advance in the online store's clearing account.
     # Stock is booked and the invoice is created at dispatch, when the ship-from store is known.
-    result = db.execute(text("""update shop_orders set
+    result = db.execute(text(f"""update shop_orders set
         review_reason=case when status in ('expired','cancelled') or (expires_at is not null and expires_at<=now())
             then 'Payment arrived after the stock hold ended or the order was cancelled. Review stock and fulfilment before dispatch or refund.'
             else review_reason end,
         status=case when status in ('expired','cancelled') or (expires_at is not null and expires_at<=now())
             then 'fulfilment_review' else 'paid' end,
         razorpay_payment_id=:payment,paid_at=now(),expires_at=null
-        where company_id=:company and id=:id returning *"""),
+        where company_id=:company and id=:id returning {ORDER_COLUMNS}"""),
         {"company": company_id, "id": order_id, "payment": payment_id}).mappings().one()
     post_prepaid_advance(db, company_id, dict(result))
     db.commit()
-    return public_order(db.execute(text("select * from shop_orders where company_id=:company and id=:id"),
-                                   {"company": company_id, "id": order_id}).mappings().one())
+    return public_order(_payment_order(db, company_id, order_id, shopper_id))
 
 
-def reconcile_payment(db, company_id: str, order_id: str):
-    row = db.execute(text("select * from shop_orders where company_id=:company and id=:id"),
-                     {"company": company_id, "id": order_id}).mappings().first()
-    if not row:
-        raise HTTPException(404, "Order not found")
+def reconcile_payment(db, identity_db, company_id: str, order_id: str, *, shopper_id: str | None = None):
+    if db is identity_db:
+        raise HTTPException(500, "Payment verification requires separate database sessions")
+    row = _payment_order(db, company_id, order_id, shopper_id)
     if row["razorpay_payment_id"]:
         return public_order(row)
-    credentials = providers.decrypt_credentials(company_id, row["credentials"])
+    snapshot = _payment_credentials(identity_db, company_id, order_id)
+    credentials = providers.decrypt_credentials(company_id, snapshot)
     response = providers.provider_request("razorpay", "GET", "/orders/" + row["razorpay_order_id"] + "/payments", credentials)
     payments = response.get("items")
     if not isinstance(payments, list):
@@ -269,7 +316,8 @@ def reconcile_payment(db, company_id: str, order_id: str):
     payment_id = captured[0]["id"]
     if not payment_id.startswith("pay_") or not payment_id[4:].isalnum():
         raise HTTPException(502, "Razorpay returned an invalid payment ID")
-    return confirm_payment(db, company_id, order_id, payment_id)
+    return confirm_payment(db, identity_db, company_id, order_id, payment_id, shopper_id=shopper_id,
+                           expected_provider=(row["razorpay_order_id"], snapshot))
 
 
 AFTER_DISPATCH = {"dispatched", "delivered"}
@@ -279,6 +327,43 @@ UNCERTAIN_MARKER = "Provider response uncertain. Reconcile in Shiprocket using t
 UNCERTAIN_MARKERS = {PENDING_MARKER, UNCERTAIN_MARKER}
 
 
+def _shipment_lock_key(company_id: str, order_id: str) -> str:
+    return f"shiprocket-submission:{company_id}:{order_id}"
+
+
+@contextmanager
+def _shipment_submission_guard(db, identity_db, company_id: str, order_id: str):
+    if identity_db is None or db is identity_db:
+        raise HTTPException(500, "Shipment submission requires separate database sessions")
+    connection = identity_db.connection()
+    key = _shipment_lock_key(company_id, order_id)
+    if not connection.execute(text("select pg_try_advisory_lock(hashtextextended(:key,0))"),
+                              {"key": key}).scalar_one():
+        raise HTTPException(409, "A Shiprocket operation is already in progress for this order")
+    try:
+        yield
+    finally:
+        try:
+            if not connection.execute(text("select pg_advisory_unlock(hashtextextended(:key,0))"),
+                                      {"key": key}).scalar_one():
+                raise RuntimeError("Shipment submission lock was lost")
+        except BaseException:
+            connection.invalidate()
+            raise
+
+
+def _shipment_transaction_guard(db, company_id: str, order_id: str):
+    if not db.execute(text("select pg_try_advisory_xact_lock(hashtextextended(:key,0))"),
+                      {"key": _shipment_lock_key(company_id, order_id)}).scalar_one():
+        raise HTTPException(409, "A Shiprocket operation is already in progress for this order")
+
+
+def _shipment_order(db, company_id: str, order_id: str):
+    return db.execute(text(f"""select {ORDER_COLUMNS},shopper_id,pickup_location from shop_orders
+        where company_id=:company and id=:id for update"""),
+        {"company": company_id, "id": order_id}).mappings().first()
+
+
 def _late_shipment(row) -> bool:
     """A Shiprocket order dispatched (or marked delivered) before it was ever booked with Shiprocket."""
     return (row["status"] in AFTER_DISPATCH and not row.get("shiprocket_order_id") and row["fulfilment_method"] == "delivery"
@@ -286,8 +371,12 @@ def _late_shipment(row) -> bool:
 
 
 def create_shipment(db, identity_db, company_id: str, order_id: str, package):
-    row = db.execute(text("select * from shop_orders where company_id=:company and id=:id for update"),
-                     {"company": company_id, "id": order_id}).mappings().first()
+    with _shipment_submission_guard(db, identity_db, company_id, order_id):
+        return _create_shipment(db, identity_db, company_id, order_id, package)
+
+
+def _create_shipment(db, identity_db, company_id: str, order_id: str, package):
+    row = _shipment_order(db, company_id, order_id)
     if not row:
         raise HTTPException(404, "Order not found")
     if row["shipping_provider"] != "shiprocket":
@@ -301,7 +390,8 @@ def create_shipment(db, identity_db, company_id: str, order_id: str, package):
         raise HTTPException(409, "Only paid or approved cash-on-delivery delivery orders can be submitted. Reconcile any pending shipment before retrying.")
     if (row["provider_key_id"] or "").startswith("rzp_test_"):
         raise HTTPException(409, "This is a Razorpay test payment. Test orders cannot create real Shiprocket shipments.")
-    credentials = providers.decrypt_credentials(company_id, row["credentials"] or settings_for(identity_db, company_id, False)["credentials"])
+    snapshot = _payment_credentials(identity_db, company_id, order_id, action="Shiprocket")
+    credentials = providers.decrypt_credentials(company_id, snapshot or settings_for(identity_db, company_id, False)["credentials"])
     if not credentials.get("shiprocket_email") or not credentials.get("shiprocket_password"):
         raise HTTPException(409, "Save Shiprocket API-user credentials before booking this order.")
     shopper_email = identity_db.execute(text("select email from shopper_accounts where company_id=:company and id=:shopper"),
@@ -347,8 +437,8 @@ def create_shipment(db, identity_db, company_id: str, order_id: str, package):
                        {"company": company_id, "id": order_id, "marker": UNCERTAIN_MARKER})
         db.commit()
         raise
-    result = db.execute(text("""update shop_orders set status=:status,
-        shiprocket_order_id=:provider,shipment_id=:shipment,shipping_error=null where company_id=:company and id=:id returning *"""),
+    result = db.execute(text(f"""update shop_orders set status=:status,
+        shiprocket_order_id=:provider,shipment_id=:shipment,shipping_error=null where company_id=:company and id=:id returning {ORDER_COLUMNS}"""),
         {"company": company_id, "id": order_id, "status": "dispatched" if late else "shipment_booked",
          "provider": shipment["order_id"], "shipment": shipment["shipment_id"]}).mappings().one()
     db.commit()
@@ -356,12 +446,15 @@ def create_shipment(db, identity_db, company_id: str, order_id: str, package):
 
 
 def reconcile_shipment(db, company_id: str, order_id: str, provider_order_id: int, identity_db=None):
-    row = db.execute(text("select * from shop_orders where company_id=:company and id=:id for update"),
-                     {"company": company_id, "id": order_id}).mappings().first()
+    _shipment_transaction_guard(db, company_id, order_id)
+    row = _shipment_order(db, company_id, order_id)
     if not row or row["shipping_provider"] != "shiprocket" or row["fulfilment_method"] != "delivery" \
             or row["status"] not in {"shipping_pending", "shipment_booked", *AFTER_DISPATCH}:
         raise HTTPException(409, "No shipment is pending reconciliation")
-    saved = row.get("credentials") or (settings_for(identity_db, company_id, False)["credentials"] if identity_db is not None else None)
+    if identity_db is None or db is identity_db:
+        raise HTTPException(500, "Shipment recovery requires separate database sessions")
+    saved = _payment_credentials(identity_db, company_id, order_id, action="Shiprocket")
+    saved = saved or settings_for(identity_db, company_id, False)["credentials"]
     credentials = providers.decrypt_credentials(company_id, saved) if saved else {}
     if not credentials.get("shiprocket_email") or not credentials.get("shiprocket_password"):
         raise HTTPException(409, "Save Shiprocket API-user credentials before recovering this shipment.")
@@ -378,9 +471,9 @@ def reconcile_shipment(db, company_id: str, order_id: str, provider_order_id: in
         raise HTTPException(409, "Shiprocket has not confirmed a shipment")
     late = _late_shipment(row)
     status = "dispatched" if late else row["status"] if row["status"] in AFTER_DISPATCH else "shipment_booked"
-    result = db.execute(text("""update shop_orders set status=:status,delivered_at=case when :late then null else delivered_at end,
+    result = db.execute(text(f"""update shop_orders set status=:status,delivered_at=case when :late then null else delivered_at end,
         shiprocket_order_id=:provider,shipment_id=:shipment,awb=:awb,courier=:courier,shipping_error=null
-        where company_id=:company and id=:id returning *"""),
+        where company_id=:company and id=:id returning {ORDER_COLUMNS}"""),
         {"company": company_id, "id": order_id, "status": status, "late": late, "provider": provider_order_id, "shipment": shipment["id"],
          "awb": shipment.get("awb"), "courier": shipment.get("courier")}).mappings().one()
     db.commit()
@@ -408,12 +501,15 @@ def sync_tracking(db, identity_db, company_id: str, limit: int = 10):
     if last and (now - last).total_seconds() < TRACKING_SYNC_SECONDS:
         return {"checked": 0, "updated": 0, "throttled": True}
     _tracking_synced_at[company_id] = now
-    rows = db.execute(text("""select id,shiprocket_order_id from shop_orders where company_id=:company
+    rows = db.execute(text("""select id,shiprocket_order_id,shipment_id from shop_orders where company_id=:company
         and shipping_provider='shiprocket' and shiprocket_order_id is not null and coalesce(awb,'')=''
         and status in ('shipment_booked','dispatched') order by created_at desc limit :limit"""),
         {"company": company_id, "limit": limit}).mappings().all()
     if not rows:
         return {"checked": 0, "updated": 0, "throttled": False}
+    if identity_db is None or db is identity_db:
+        raise HTTPException(500, "Shipment tracking requires separate database sessions")
+    _require_identity_read_committed(identity_db, "Shipment tracking")
     saved = settings_for(identity_db, company_id, False)["credentials"]
     credentials = providers.decrypt_credentials(company_id, saved) if saved else {}
     if not credentials.get("shiprocket_email") or not credentials.get("shiprocket_password"):
@@ -427,6 +523,7 @@ def sync_tracking(db, identity_db, company_id: str, limit: int = 10):
     if not isinstance(token, str) or not token:
         return {"checked": 0, "updated": 0, "throttled": False}
     updated = 0
+    settings_locked = False
     for row in rows:
         try:
             remote = providers.provider_request("shiprocket", "GET", f"/orders/show/{row['shiprocket_order_id']}", {"token": token}).get("data") or {}
@@ -438,17 +535,27 @@ def sync_tracking(db, identity_db, company_id: str, limit: int = 10):
         awb, courier = _shipment_tracking(remote)
         if not awb:
             continue
+        if not settings_locked:
+            current = identity_db.execute(text("""select credentials from checkout_settings
+                where company_id=:company for share"""), {"company": company_id}).scalar_one_or_none()
+            if current != saved:
+                raise HTTPException(409, "Shiprocket settings changed during tracking; retry synchronization")
+            settings_locked = True
         updated += db.execute(text("""update shop_orders set awb=:awb,courier=coalesce(:courier,courier)
-            where company_id=:company and id=:id and coalesce(awb,'')=''"""),
-            {"company": company_id, "id": row["id"], "awb": awb, "courier": courier}).rowcount or 0
+            where company_id=:company and id=:id and coalesce(awb,'')=''
+              and shipping_provider='shiprocket' and shiprocket_order_id=:provider
+              and shipment_id is not distinct from :shipment
+              and status in ('shipment_booked','dispatched')"""),
+            {"company": company_id, "id": row["id"], "provider": row["shiprocket_order_id"],
+             "shipment": row["shipment_id"], "awb": awb, "courier": courier}).rowcount or 0
     db.commit()
     return {"checked": len(rows), "updated": updated, "throttled": False}
 
 
 def release_shipment(db, company_id: str, order_id: str):
     """Staff confirmed the Tenali order is absent in Shiprocket, so an unconfirmed submission may be retried."""
-    row = db.execute(text("select * from shop_orders where company_id=:company and id=:id for update"),
-                     {"company": company_id, "id": order_id}).mappings().first()
+    _shipment_transaction_guard(db, company_id, order_id)
+    row = _shipment_order(db, company_id, order_id)
     if not row or row["shipping_provider"] != "shiprocket" or row.get("shiprocket_order_id"):
         raise HTTPException(409, "No unconfirmed Shiprocket submission to release")
     late = _late_shipment(row)
@@ -458,8 +565,8 @@ def release_shipment(db, company_id: str, order_id: str):
         status = "confirmed" if row["payment_method"] == "cod" else "paid"
     else:
         raise HTTPException(409, "No unconfirmed Shiprocket submission to release")
-    result = db.execute(text("""update shop_orders set status=:status,shipping_error=null,
-        delivered_at=case when :late then null else delivered_at end where company_id=:company and id=:id returning *"""),
+    result = db.execute(text(f"""update shop_orders set status=:status,shipping_error=null,
+        delivered_at=case when :late then null else delivered_at end where company_id=:company and id=:id returning {ORDER_COLUMNS}"""),
         {"company": company_id, "id": order_id, "status": status, "late": late}).mappings().one()
     db.commit()
     return public_order(result)

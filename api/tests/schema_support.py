@@ -171,3 +171,18 @@ def apply_ai_business_read_migration(connection):
     migration = runpy.run_path(str(Path(__file__).parents[1] / "alembic" / "versions" / "044_ai_business_reads.py"))
     with Operations.context(MigrationContext.configure(connection)):
         migration["upgrade"]()
+
+
+def apply_purchase_retry_migration(engine):
+    """Install revision 091's service-purchase retry evidence on a fixture still below that revision.
+
+    Service purchases fail closed without these objects; older-revision fixtures that need one apply
+    the migration body directly, leaving alembic_version for the fixture's own target.
+    """
+    from sqlalchemy import text
+    with engine.begin() as connection:
+        if connection.execute(text("select to_regclass('public.purchase_service_retry_links')")).scalar() is not None:
+            return
+        migration = runpy.run_path(str(Path(__file__).parents[1] / "alembic" / "versions" / "091_purchase_retry_integrity.py"))
+        with Operations.context(MigrationContext.configure(connection)):
+            migration["upgrade"]()

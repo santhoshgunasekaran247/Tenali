@@ -59,6 +59,17 @@ export function hasStorefrontLinkOverride(company: LinkCompany, key: string, sec
   return !!(scoped?.label?.trim() || scoped?.href?.trim() || base?.label?.trim() || base?.href?.trim());
 }
 
+export function sectionLabelCode(section: Pick<StorefrontSection, "section_type" | "configuration">): string {
+  const code = section.section_type === "products" ? section.configuration?.source_label : undefined;
+  return typeof code === "string" ? code : "";
+}
+
+export function sectionViewAllHref(section: Pick<StorefrontSection, "section_type" | "configuration">): string {
+  if (section.section_type === "brands") return "/brand?view=brands";
+  const label = sectionLabelCode(section);
+  return label ? `/brand?label=${encodeURIComponent(label)}` : "/brand?category=all";
+}
+
 export function storefrontSectionId(section: StorefrontSection, sections: StorefrontSection[]): string {
   if (section.section_type === "hero") return `section-${section.section_key}`;
   const peers = sections.filter(item => item.section_type === section.section_type);
@@ -124,7 +135,7 @@ export function storefrontLinkDefinitions(company: Company, sections: Storefront
     for (const key of keys) {
       const base = definitions.find(definition => definition.key === key);
       if (!base) throw new Error(`Missing storefront link definition: ${key}`);
-      const href = key === "section.view_all" && section.section_type === "brands" ? "/brand?view=brands" : base.href;
+      const href = key === "section.view_all" ? sectionViewAllHref(section) : base.href;
       const resolved = storefrontLink(company, key, href, base.label);
       add("Individual sections", `section.${section.section_key}.${key}`, `${section.title}: ${base.title}`, resolved.to, resolved.children);
     }

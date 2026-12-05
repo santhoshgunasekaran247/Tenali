@@ -8,8 +8,9 @@ from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.core.database import SessionLocal
-from app.services.tenant_auth import TenantAuth
+from app.services.tenant_auth import TenantAuth
 from app.services.access import check_module
+from app.services.role_permissions import check_write
 
 SESSION_COOKIE = "tenali_session"
 CSRF_COOKIE = "tenali_csrf"
@@ -101,7 +102,8 @@ class TenantBoundary(BaseHTTPMiddleware):
                     raise HTTPException(403, "Administrator access is required")
                 if path.startswith("/stores") and request.method not in {"GET", "HEAD"} and identity["role"] not in {"owner", "admin"}:
                     raise HTTPException(403, "Administrator access is required")
-                check_module(identity, path)
+                check_module(identity, path, method=request.method)
+                check_write(identity, path, request.method)
                 if request.method not in {"GET", "HEAD"}:
                     origin = request.headers.get("Origin")
                     if origin and urlparse(origin).netloc.lower() != request.url.netloc.lower():

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.routes import shop
-from app.schemas.checkout import CheckoutInput, CheckoutSettingsInput, DispatchInput, PackageInput
+from app.schemas.checkout import CheckoutInput, CheckoutSettingsInput, CollectInput, DispatchInput, PackageInput
 from app.services import checkout_providers, shop_checkout, shop_orders_service
 
 
@@ -191,7 +191,8 @@ class SelfShippingTests(unittest.TestCase):
                  "store_id": store_id, "shipping_provider": "self", "fulfilment_method": "delivery",
                  "address": {"state": "Tamil Nadu"}}
         db = MagicMock()
-        with patch.object(shop_orders_service, "_order", return_value=order), \
+        with patch("app.services.period_lock_service.lock_period_for_write"), \
+                patch.object(shop_orders_service, "_order", return_value=order), \
                 patch.object(shop_orders_service, "_order_out", return_value={"status": "dispatched"}), \
                 patch.object(shop_orders_service, "get_store", return_value={"fulfilment_store_id": store_id}), \
                 patch.object(shop_orders_service, "stock_store", return_value={"id": store_id}), \
@@ -214,7 +215,8 @@ class SelfShippingTests(unittest.TestCase):
                  "payment_method": "prepaid", "advance_transaction_id": str(uuid4()), "review_reason": None,
                  "fulfilment_method": "delivery", "shiprocket_order_id": None}
         db = MagicMock()
-        with patch.object(shop_orders_service, "_order", return_value=order), \
+        with patch("app.services.period_lock_service.lock_period_for_write"), \
+                patch.object(shop_orders_service, "_order", return_value=order), \
                 patch.object(shop_orders_service, "_create_order_invoice") as invoice:
             with self.assertRaises(HTTPException) as error:
                 shop_orders_service.dispatch_order(db, str(uuid4()), order["id"], DispatchInput())
@@ -236,6 +238,7 @@ class SelfShippingTests(unittest.TestCase):
                 raise response
             return response
         with patch.object(checkout_providers, "provider_request", side_effect=respond) as provider, \
+                patch.object(shop_checkout, "_payment_credentials", return_value=row.get("credentials")), \
                 patch.object(checkout_providers, "decrypt_credentials", return_value={"shiprocket_email": "a@b.invalid", "shiprocket_password": "x"}), \
                 patch.object(checkout_providers, "encrypt_credentials", return_value="encrypted"), \
                 patch.object(shop_checkout, "public_order", side_effect=lambda value: value):
@@ -315,8 +318,11 @@ class SelfShippingTests(unittest.TestCase):
         company = str(uuid4())
         mine, other = uuid4(), uuid4()
         db, identity_db = MagicMock(), MagicMock()
+        identity_db.execute.return_value.scalar_one.return_value = "read committed"
+        identity_db.execute.return_value.scalar_one_or_none.return_value = "workspace"
         db.execute.return_value.mappings.return_value.all.return_value = [
-            {"id": mine, "shiprocket_order_id": 991}, {"id": other, "shiprocket_order_id": 992}]
+            {"id": mine, "shiprocket_order_id": 991, "shipment_id": 552},
+            {"id": other, "shiprocket_order_id": 992, "shipment_id": None}]
         db.execute.return_value.rowcount = 1
         responses = [{"token": "token"},
                      {"data": {"channel_order_id": str(mine), "shipments": {"id": 552, "awb": "AWB1", "courier": "Delhivery"}}},
@@ -327,7 +333,8 @@ class SelfShippingTests(unittest.TestCase):
             result = shop_checkout.sync_tracking(db, identity_db, company)
             self.assertEqual(result, {"checked": 2, "updated": 1, "throttled": False})
             updates = [call.args[1] for call in db.execute.call_args_list if "update shop_orders" in str(call.args[0])]
-            self.assertEqual(updates, [{"company": company, "id": mine, "awb": "AWB1", "courier": "Delhivery"}])
+            self.assertEqual(updates, [{"company": company, "id": mine, "provider": 991, "shipment": 552,
+                                        "awb": "AWB1", "courier": "Delhivery"}])
             self.assertTrue(shop_checkout.sync_tracking(db, identity_db, company)["throttled"])
             self.assertEqual(provider.call_count, 3)
         shop_checkout._tracking_synced_at.pop(company, None)
@@ -348,6 +355,7 @@ class SelfShippingTests(unittest.TestCase):
         db.execute.return_value.mappings.return_value.one.return_value = row
         responses = [{"token": "token"}, {"data": {"channel_order_id": str(row["id"]), "shipments": [{"id": 552, "awb": "AWB1"}]}}]
         with patch.object(checkout_providers, "provider_request", side_effect=lambda *args, **kwargs: responses.pop(0)), \
+                patch.object(shop_checkout, "_payment_credentials", return_value=None), \
                 patch.object(shop_checkout, "settings_for", return_value={"credentials": "workspace"}) as settings, \
                 patch.object(checkout_providers, "decrypt_credentials", return_value={"shiprocket_email": "a@b.invalid", "shiprocket_password": "x"}), \
                 patch.object(shop_checkout, "public_order", side_effect=lambda value: value):
@@ -380,9 +388,33 @@ class SelfShippingTests(unittest.TestCase):
             order = {"status": "paid" if payment == "prepaid" else "confirmed", "invoice_id": None,
                      "shipping_provider": shipping, "payment_method": payment, "advance_transaction_id": advance,
                      "review_reason": None, "fulfilment_method": "delivery"}
-            with patch.object(shop_orders_service, "_order", return_value=order), \
+            with patch("app.services.period_lock_service.lock_period_for_write"), \
+                    patch.object(shop_orders_service, "_order", return_value=order), \
                     patch.object(shop_orders_service, "_create_order_invoice") as invoice:
                 with self.assertRaises(HTTPException):
                     shop_orders_service.dispatch_order(db, str(uuid4()), str(uuid4()), DispatchInput(awb="TRACK"))
                 invoice.assert_not_called()
                 db.commit.assert_not_called()
+
+    def test_invoice_order_paths_lock_period_before_order(self):
+        events = []
+        def lock_order(*args):
+            events.append("order")
+            raise RuntimeError("stop after lock ordering")
+        with patch("app.services.period_lock_service.lock_period_for_write",
+                   side_effect=lambda *args: events.append("period")), \
+             patch.object(shop_orders_service, "_order", side_effect=lock_order):
+            for operation, payload in ((shop_orders_service.dispatch_order, DispatchInput()),
+                                       (shop_orders_service.collect_pickup, CollectInput())):
+                events.clear()
+                with self.assertRaises(RuntimeError):
+                    operation(MagicMock(), "company", "order", payload)
+                self.assertEqual(events, ["period", "order"])
+
+    def test_shipping_sac_does_not_commit_order_transaction(self):
+        db = MagicMock()
+        db.execute.return_value.scalar_one_or_none.return_value = None
+        with patch("app.services.masters_service.MastersService") as masters:
+            shop_orders_service._ensure_shipping_sac(
+                db, "company", {"shipping_sac": "9968", "shipping_gst_rate": Decimal("18")})
+        self.assertFalse(masters.return_value.create_hsn.call_args.kwargs["commit"])

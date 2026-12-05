@@ -1,4 +1,5 @@
 """Business adapters use the caller's transaction; they never commit it."""
+import re
 from decimal import Decimal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -25,6 +26,9 @@ from app.services.stores_service import get_store, stock_store
 from app.services.document_cancellation import Cancellation, cancel_document
 from app.services.transaction_deletion import TransactionDeletionService
 from app.services.access import check_module
+from app.services import books_setup
+from app.services.document_posting import post_invoice, post_purchase, prepare_purchase, purchase_goes_to_books
+from app.services.product_sale_ledger import ledger_sales_required
 
 
 def operational_preview(db, company, action, target, values):
@@ -46,9 +50,11 @@ def operational_preview(db, company, action, target, values):
         borrowing = not account["is_company_account"] and values["create_borrowing"]
         if borrowing and not account["party_id"]:
             raise HTTPException(422, "Automatic borrowing requires a party-linked non-company account.")
-        return {"account_name": account["nickname"], "account_debit": values["amount"],
+        ledger = expense_ledger(db, company, values)
+        return {"account_name": account["nickname"], "account_outflow": values["amount"],
                 "creates_borrowing": borrowing, "borrowing_party_id": str(account["party_id"]) if borrowing else None,
-                "settles_purchase_or_invoice": False}
+                "settles_purchase_or_invoice": False,
+                **({"expense_type": ledger["category"], "expense_ledger_account_id": str(ledger["id"])} if ledger else {})}
     if action in {"purchase_payment", "collection_payment"}:
         table = "purchases" if action == "purchase_payment" else "receivables"
         row = db.execute(text(f"select * from {table} where id=:id and company_id=:company for update"),
@@ -65,6 +71,10 @@ def operational_preview(db, company, action, target, values):
     if action in {"stock_adjust", "stock_transfer"}:
         changes = {}
         if action == "stock_adjust":
+            from app.services.inventory_valuation_transfer import is_test_inventory_fenced
+            if is_test_inventory_fenced(db, company):
+                raise HTTPException(422, "Your books are on, so stock can't be added or removed by hand. "
+                                         "Add stock with a purchase bill and move it between stores with a stock transfer.")
             changes[(values["store_id"], str(target), values["variant_id"])] = Decimal(values["quantity"]) * (1 if values["direction"] == "IN" else -1)
         else:
             if values["from_store_id"] == values["to_store_id"]:
@@ -130,6 +140,14 @@ def destructive_preview(db, company, action, target, values):
         lines = row["line_items"] if row["receipt_status"] == "RECEIVED" and row["receipt_type"] != "SERVICE" else []
     if paid and not values["reverse_payments"]:
         raise HTTPException(422, "Explicitly choose payment reversals; they produce pending refunds, not immediate cash refunds.")
+    from app.services.document_cancellation import Cancellation, cancel_document
+    # Dry-run the real cancellation so books-on refusals show before approval, not after.
+    trial = db.begin_nested()
+    try:
+        cancel_document(db, company, kind, str(target), Cancellation.model_validate(
+            {key: values[key] for key in ("reason", "cancellation_date", "reverse_payments")}), commit=False)
+    finally:
+        trial.rollback()
     from app.services.commerce_stock import booked_store
     store = booked_store(db, company, "invoice" if kind == "invoice" else "purchase_receipt", str(target)) or str(row["store_id"])
     changes = {}
@@ -161,11 +179,15 @@ def document_preview(db, company, action, values):
                           {"company": company, "name": name}).first():
                 raise HTTPException(409, f"{name} already exists. Select the existing product.")
             line.description = name
+        if model.lines:
+            books_setup.assert_books_open(db, company, "purchase")
+        model = prepare_purchase(db, company, model)
         resolve_product_lines(db, company, existing, str(model.vendor_party_id), allow_drafts=True, persist_hsn=False)
         MastersService(db).apply_hsn_rates(model.lines, company)
         lines = purchase_line_totals(model)
         stock_store(db, company, str(model.store_id))
     else:
+        books_setup.assert_books_open(db, company, "sale")
         seller = dict(db.execute(text("""select company_name,address,gst_number,gst_registered,udyam_number,
             logo_url,phone,email,website,invoice_settings,prices_include_gst from companies where id=:company for share"""),
             {"company": company}).mappings().one())
@@ -187,6 +209,8 @@ def document_preview(db, company, action, values):
     if paid > model.total or (paid and (not model.account_id or not (model.payment_mode or "").strip())):
         raise HTTPException(422, "Paid/received amount must not exceed the computed total and requires account and payment mode.")
     normalized = model.model_dump(mode="json", exclude={"idempotency_key", "attachments"})
+    if isinstance(model, InvoiceCreate) and "sales_gl_service_attestation" not in model.model_fields_set:
+        normalized.pop("sales_gl_service_attestation", None)
     changes = {}
     hsn_updates = {}
     store_id = str(model.store_id if isinstance(model, PurchaseCreate) else model.stock_store_id)
@@ -203,6 +227,9 @@ def document_preview(db, company, action, values):
                         "paid_or_received": str(paid), "lines": lines,
                         "stock_store_id": str(model.store_id if isinstance(model, PurchaseCreate) else model.stock_store_id),
                         "goods_received": model.received_now and model.receipt_type != "SERVICE" if isinstance(model, PurchaseCreate) else True,
+                        "posts_to_books": (purchase_goes_to_books(db, company, model) if isinstance(model, PurchaseCreate)
+                                           else ledger_sales_required(db, company)),
+                        "gst_review": model.gst_review.model_dump(mode="json") if isinstance(model, PurchaseCreate) and model.gst_review else None,
                         "document": doc if isinstance(model, InvoiceCreate) else None,
                         "stock_changes": stock_preview(db, company, changes),
                         "product_hsn_updates": hsn_updates,
@@ -222,6 +249,8 @@ def purchase_bundle_preview(db, company: str, values: dict, draft_id: str):
         raise HTTPException(422, "Quantity and purchase rate are required.")
     if not model.purchase_date:
         raise HTTPException(422, "Purchase date is required.")
+    if not model.bill_number or not model.bill_number.strip():
+        raise HTTPException(422, "Supplier invoice or reference number is required.")
     if model.price_includes_gst is None:
         raise HTTPException(422, "Confirm whether the unit rate includes GST.")
     if model.fully_paid is None:
@@ -291,6 +320,7 @@ def purchase_bundle_preview(db, company: str, values: dict, draft_id: str):
             "price_includes_gst": model.price_includes_gst, "new_product": True}
     purchase = PurchaseCreate.model_validate({
         "vendor_party_id": vendor_id, "store_id": model.store_id, "purchase_date": model.purchase_date,
+        "bill_number": model.bill_number,
         "account_id": model.account_id, "payment_mode": model.payment_mode.strip() or None,
         "amount_paid": Decimal("0"), "received_now": model.received_now,
         "receipt_type": "PRODUCT", "lines": [line],
@@ -300,7 +330,9 @@ def purchase_bundle_preview(db, company: str, values: dict, draft_id: str):
         normalized["amount_paid"] = calculation["total"]
         normalized, calculation = document_preview(db, company, "purchase_create", normalized)
     bundle = model.model_dump(mode="json")
-    bundle.update(store_id=None, account_id=None, vendor_party_id=None)
+    for field in ("store_id", "account_id", "vendor_party_id"):
+        if not values.get(field):
+            bundle[field] = None
     calculation.update({
         "workflow": [
             {"step": "vendor", "operation": "create" if vendor_created else "reuse", "name": model.vendor_name},
@@ -317,7 +349,52 @@ def purchase_bundle_preview(db, company: str, values: dict, draft_id: str):
     return bundle, calculation
 
 
+def _words(value):
+    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+
+
+def expense_ledger(db, company, values):
+    """With the books on, match the user's plain expense type to one approved expense ledger."""
+    from app.services import cash_gl
+    if not cash_gl.active(db, company):
+        if values.get("expense_ledger_account_id"):
+            raise HTTPException(422, "Expense types are used only after your books are switched on. Remove the expense type.")
+        return None
+    if str(values.get("purpose") or "").strip().lower() != "expense":
+        raise HTTPException(422, "Your books are on, so this can only record a running expense such as rent, salaries or bills. "
+                                 "Pay vendor bills from Purchases and repay loans from Borrowings.")
+    if values.get("reference") or values.get("related_party_id") or values.get("attachments"):
+        raise HTTPException(422, "Running expenses cannot carry a bill number, party or attachment once your books are on. "
+                                 "Record vendor bills from Purchases.")
+    rows = db.execute(text("""select a.category,g.id,g.name,g.code from expense_gl_category_approvals a
+        join gl_accounts g on g.company_id=a.company_id and g.id=a.ledger_account_id
+        where a.company_id=:company and g.is_active and g.account_type='expense' order by a.category"""),
+        {"company": company}).mappings().all()
+    if not rows:
+        raise HTTPException(422, "Approve at least one expense type in Expense review before recording expenses.")
+    names = ", ".join(row["category"] for row in rows)
+    if values.get("expense_ledger_account_id"):
+        match = [row for row in rows if str(row["id"]) == str(values["expense_ledger_account_id"])]
+        if not match:
+            raise HTTPException(422, f"Choose an approved expense type: {names}.")
+        return match[0]
+    wanted = _words(values.get("expense_type"))
+    if not wanted:
+        raise HTTPException(422, f"Say which expense type this is: {names}.")
+    match = [row for row in rows if wanted in {_words(row["category"]), _words(row["name"]), _words(row["code"])}]
+    if not match:
+        match = [row for row in rows if wanted in _words(row["category"]) or _words(row["category"]) in wanted
+                 or wanted in _words(row["name"])]
+    if len(match) != 1:
+        raise HTTPException(422, f"Could not tell which expense type “{values['expense_type']}” is. Choose one of: {names}.")
+    return match[0]
+
+
 def apply_action(db, company: str, action: str, target: str | None, values: dict, key: str, preview=None, confirm_text=None):
+    if action in {"expense_create", "business_payment_create"}:
+        values = {name: value for name, value in values.items() if name != "expense_type"}
+        if (preview or {}).get("expense_ledger_account_id"):
+            values["expense_ledger_account_id"] = preview["expense_ledger_account_id"]
     if action == "quotation_create":
         from app.schemas.billing import QuotationCreate
         from app.services.quotation_service import QuotationService
@@ -329,12 +406,12 @@ def apply_action(db, company: str, action: str, target: str | None, values: dict
         return apply_report(db, company, action, values, key, preview)
     from app.ai.operations_writes import OPERATIONS_ACTIONS, apply
     if action in OPERATIONS_ACTIONS:
-        return apply(db, company, action, target, values)
+        return apply(db, company, action, target, values, key)
     payload = {**values, "idempotency_key": key}
     if action == "expense_create":
         return AccountsService(db).create_business_payment(company, BusinessPaymentCreate.model_validate(payload), commit=False)
     if action == "purchase_create":
-        return PurchasesService(db).create_purchase(company, PurchaseCreate.model_validate(payload), commit=False)
+        return post_purchase(db, company, PurchaseCreate.model_validate(payload))
     if action == "purchase_bundle_create":
         purchase_values = dict(preview["purchase_payload"])
         vendor_created = bool(preview["vendor_to_create"])
@@ -360,18 +437,23 @@ def apply_action(db, company: str, action: str, target: str | None, values: dict
         product_name = " ".join(values["product_name"].split())
         prices = ({product_name.casefold(): Decimal(str(values["selling_price"]))}
                   if values.get("selling_price") is not None else {})
-        purchase = PurchasesService(db).create_purchase(company, PurchaseCreate.model_validate(purchase_values),
-            commit=False, new_product_selling_prices=prices)
+        purchase = post_purchase(db, company, PurchaseCreate.model_validate(purchase_values),
+            new_product_selling_prices=prices)
         return {**purchase, "vendor_created": vendor_created,
                 "product_name": product_name, "stock_received": bool(purchase.get("receipt_status") == "RECEIVED")}
     if action == "invoice_create":
-        return BillingService(db).create_invoice(company, InvoiceCreate.model_validate(payload), commit=False)
+        return post_invoice(db, company, InvoiceCreate.model_validate(payload))
     if action == "party_create":
         return PartiesService(db).create(company, PartyCreate.model_validate(values), commit=False)
     if action == "product_create":
         return InventoryService(db, company).save_product(ProductInput.model_validate(values), commit=False)
     if action == "stock_transfer":
-        return InventoryService(db, company).transfer_stock(StockTransferCreate.model_validate(payload), commit=False)
+        from app.services.inventory_valuation_transfer import is_test_inventory_fenced, transfer_with_valuation
+        service, transfer = InventoryService(db, company), StockTransferCreate.model_validate(payload)
+        # Books-on stock must move with its value, the same way the Inventory screen does it.
+        if is_test_inventory_fenced(db, company):
+            return transfer_with_valuation(service, transfer)
+        return service.transfer_stock(transfer, commit=False)
     if action == "transaction_delete":
         return TransactionDeletionService(db, company).delete(values["kind"], str(values["record_id"]), preview["token"],
             confirm_text, values["reason"], values["cascade"], commit=False)

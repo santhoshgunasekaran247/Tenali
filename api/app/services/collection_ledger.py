@@ -14,7 +14,8 @@ def lock_invoice_receivables(
         text(
             """
             select id, customer_party_id, invoice_date, total, status,
-                   collection_status, amount_received, reminder_date, bad_debt_reason
+                   collection_status, amount_received, reminder_date, bad_debt_reason,
+                   to_jsonb(invoices)->>'sales_gl_voucher_id' as sales_gl_voucher_id
             from invoices
             where id = :invoice_id and company_id = :company_id
             for update

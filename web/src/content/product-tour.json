@@ -123,12 +123,12 @@
       "chapter": 1,
       "screen": "menu-accounts",
       "title": "Open your accounts",
-      "instruction": "Open the workspace menu. Choose Operations, then Accounts. The highlighted item opens the screen shown next.",
+      "instruction": "Open the workspace menu. Choose Accounting, then Cash & Bank (Money In/Out). The highlighted item opens the screen shown next.",
       "narration": "Choose Operations, then Accounts. Here we'll look after your cash and bank records.",
       "note": "Menu locations shown for a business owner. Your available tools depend on your role and enabled features.",
       "menu": {
-        "group": "Operations",
-        "label": "Accounts",
+        "group": "Accounting",
+        "label": "Cash & Bank (Money In/Out)",
         "path": "/portal/accounts"
       }
     },
@@ -158,11 +158,11 @@
       "chapter": 2,
       "screen": "menu-settlements",
       "title": "Find borrowing and lending",
-      "instruction": "Open the workspace menu. Choose Operations, then Borrowing & Lending. The highlighted item opens the screen shown next.",
+      "instruction": "Open the workspace menu. Choose Accounting, then Borrowing & Lending. The highlighted item opens the screen shown next.",
       "narration": "Choose Operations, then Borrowing and Lending. We'll keep these money movements clear together.",
       "note": "Menu locations shown for a business owner. Your available tools depend on your role and enabled features.",
       "menu": {
-        "group": "Operations",
+        "group": "Accounting",
         "label": "Borrowing & Lending",
         "path": "/portal/settlements"
       }
@@ -195,7 +195,7 @@
       "title": "Record a repayment or collection",
       "narration": "When it's time to settle, you only record what's moving today. Repaid to party is for money you're returning. Collected from party is for money coming back to you. The remaining balance helps you see what's still outstanding. For a customer's unpaid sales bill, we'll use Receivables and Collections instead.",
       "instruction": "When returning borrowed money, choose Repaid to party. When someone returns money you lent, choose Collected from party. Enter only the amount moving today, then check the remaining balance and history.",
-      "note": "For example, borrowing INR 10,000 and repaying INR 2,500 leaves INR 7,500. Customer invoice collections belong in Receivables & Collections."
+      "note": "For example, borrowing INR 10,000 and repaying INR 2,500 leaves INR 7,500. Customer invoice collections belong in Customer Collections."
     },
     {
       "start": 254,
@@ -219,7 +219,7 @@
       "screen": "purchase-bill",
       "title": "Enter your supplier's bill",
       "narration": "Let's look at buying goods for your business. In Purchases, choose the supplier and the store receiving them. Copy the bill date and supplier's bill number, then add the products, quantities and buying prices. If you've paid some of it already, enter that payment too. Before posting, give the tax and total a careful check.",
-      "instruction": "Open Purchases. Select the vendor, store, bill date and supplier's bill number. Add the products, quantities and buying prices. If you paid something now, enter that amount and the paying account.",
+      "instruction": "Open Purchases. Select the supplier, store, bill date and supplier's bill number. Add the products, quantities and buying prices. If you paid something now, enter that amount and the paying account.",
       "note": "Buying price is what you pay the supplier, not your selling price. Check tax, totals and the unpaid balance before posting."
     },
     {
@@ -432,7 +432,7 @@
       "title": "Set the price customers pay",
       "narration": "Let's give our sample bottle a selling price of two hundred and fifty rupees. That's the price the customer sees. The amount you pay the supplier is separate, in its vendor offer or purchase. Keeping those two prices apart makes your records easier to understand. If you use a discount rule, check the resulting customer price too.",
       "instruction": "Choose Keep catalog price and enter 250 in Catalog Price. This is the catalogue selling price for our sample bottle. The supplier's buying price is a different number, recorded with purchases.",
-      "note": "Other pricing rules can calculate from vendor prices; use the rule that matches your intended selling method and review the result."
+      "note": "Other pricing rules can calculate from supplier prices; use the rule that matches your intended selling method and review the result."
     },
     {
       "start": 628,

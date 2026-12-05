@@ -29,6 +29,140 @@ NEW_READS = {"borrowing_entries", "stock_transfers", "stock_movements", "movemen
 
 
 class OperationsContractTests(unittest.TestCase):
+    def test_execution_locks_period_before_stock_and_payment_references(self):
+        events = []
+        execution = object.__new__(ExecutionService)
+        execution.scope = {"company": str(uuid4())}
+        execution.db = Mock()
+        execution.drafts = Mock()
+        execution.for_draft = Mock(return_value=None)
+        execution.prepare_images = Mock()
+        execution.drafts.gate.return_value = (None, {"execution_enabled": True})
+        execution.drafts.reference.side_effect = lambda *args, **kwargs: events.append("reference")
+        execution.drafts.preflight.side_effect = RuntimeError("stop after lock ordering")
+        approval = Mock(expected_version=1, expected_hash="approved", confirm_text="CONFIRM")
+        for action, table in (("stock_adjust", "products"), ("collection_payment", "receivables"),
+                              ("purchase_payment", "purchases"), ("purchase_receive", "purchases"),
+                              ("product_merge", "products"), ("product_delete", "products"),
+                              ("movement_attribute", "stock_movements"),
+                              ("stock_transfer", "products"),
+                              ("stock_transfer_reverse", "stock_transfers"),
+                              ("account_transaction_create", "accounts"),
+                              ("account_transaction_reverse", "account_transactions"),
+                              ("business_payment_create", "accounts"), ("expense_create", "accounts"),
+                              ("borrowing_create", "parties"), ("invoice_cancel", "invoices"),
+                              ("purchase_cancel", "purchases"), ("receivable_status", "receivables"),
+                              ("invoice_create", "parties"), ("purchase_create", "parties"),
+                              ("purchase_bundle_create", "products"), ("refund_settle", "refund_settlements"),
+                              ("transaction_delete", "account_transactions")):
+            with self.subTest(action=action):
+                events.clear()
+                execution.drafts.lock.return_value = {
+                    "action_key": action, "status": "approved", "version": 1,
+                    "approved_version": 1, "payload_hash": "approved",
+                    "validation": {"execution_contract": 1, "preview": {"confirm_text": "CONFIRM"},
+                                   "snapshots": [{"table": table, "id": str(uuid4())}]},
+                }
+                with patch("app.ai.execution.lock_policy"), \
+                     patch("app.services.period_lock_service.lock_period_for_write",
+                           side_effect=lambda *args: events.append("period")):
+                    with self.assertRaisesRegex(RuntimeError, "stop after lock ordering"):
+                        execution.execute(uuid4(), approval)
+                self.assertEqual(events, ["period", "reference"])
+
+    def test_expense_preview_describes_outflow_without_calling_it_a_debit(self):
+        from app.ai.business_writes import operational_preview
+
+        db = Mock()
+        db.execute.return_value.mappings.return_value.one.return_value = {
+            "nickname": "Bank", "party_id": None, "is_company_account": True,
+        }
+        for action in ("expense_create", "business_payment_create"):
+            with patch("app.services.cash_gl.active", return_value=False):
+                result = operational_preview(db, "company", action, None, {
+                    "from_account_id": "bank", "amount": "500.00", "create_borrowing": False,
+                    "purpose": "expense", "related_party_id": None,
+                })
+            self.assertEqual(result["account_outflow"], "500.00")
+            self.assertNotIn("account_debit", result)
+
+    def test_books_on_expense_matches_plain_expense_type_to_approved_ledger(self):
+        from app.ai.business_writes import apply_action, operational_preview
+
+        rent, power = uuid4(), uuid4()
+        db = Mock()
+        db.execute.return_value.mappings.return_value.one.return_value = {
+            "nickname": "Bank", "party_id": None, "is_company_account": True}
+        db.execute.return_value.mappings.return_value.all.return_value = [
+            {"category": "Electricity and water", "id": power, "name": "Electricity and water", "code": "ELECTRICITY"},
+            {"category": "Office expenses", "id": uuid4(), "name": "Office expenses", "code": "OFFICE-EXPENSES"},
+            {"category": "Rent", "id": rent, "name": "Rent", "code": "RENT"},
+            {"category": "Store running expenses", "id": uuid4(), "name": "Store running expenses", "code": "STORE-EXPENSES"}]
+        values = {"from_account_id": str(uuid4()), "amount": "75.00", "create_borrowing": False,
+                  "purpose": "expense", "related_party_id": None, "notes": "Power bill"}
+        with patch("app.services.cash_gl.active", return_value=True):
+            preview = operational_preview(db, "company", "business_payment_create", None, {**values, "expense_type": "electricity"})
+            self.assertEqual(preview["expense_ledger_account_id"], str(power))
+            self.assertEqual(operational_preview(db, "company", "expense_create", None,
+                                                 {**values, "expense_type": "rent"})["expense_type"], "Rent")
+            for changes, message in (({"expense_type": None}, "Say which expense type"),
+                                     ({"expense_type": "expenses"}, "Could not tell"),
+                                     ({"expense_type": "rent", "purpose": "purchase"}, "Pay vendor bills from Purchases"),
+                                     ({"expense_type": "rent", "reference": "INV-1"}, "cannot carry a bill number")):
+                with self.subTest(changes=changes), self.assertRaisesRegex(HTTPException, message):
+                    operational_preview(db, "company", "expense_create", None, {**values, **changes})
+        with patch("app.ai.business_writes.AccountsService") as accounts:
+            apply_action(db, "company", "expense_create", None, {**values, "expense_type": "electricity"}, "key-12345", preview)
+        payload = accounts.return_value.create_business_payment.call_args.args[1]
+        self.assertEqual(payload.expense_ledger_account_id, power)
+        self.assertEqual(payload.idempotency_key, "key-12345")
+
+    def test_ai_borrowing_carries_the_execution_idempotency_key(self):
+        from app.ai.operations_writes import apply
+
+        with patch("app.ai.operations_writes.SettlementsService") as settlements:
+            apply(Mock(), "company", "borrowing_create", None, {
+                "party_id": str(uuid4()), "direction": "borrow", "amount": "1000.00", "transaction_date": "2026-12-05",
+                "account_id": str(uuid4()), "create_account_transaction": True, "notes": "Short loan", "reference": None}, "ai-key-1")
+        self.assertEqual(settlements.return_value.create_borrowing.call_args.args[1].idempotency_key, "ai-key-1")
+
+    def test_books_on_ai_stock_moves_use_the_valued_inventory_path(self):
+        from app.ai.business_writes import apply_action, operational_preview
+        from app.ai.operations_writes import apply
+
+        transfer = {"from_store_id": str(uuid4()), "to_store_id": str(uuid4()), "transfer_date": "2026-12-05",
+                    "notes": "Move", "lines": [{"product_id": str(uuid4()), "variant_id": None, "quantity": "1"}]}
+        with patch("app.services.inventory_valuation_transfer.is_test_inventory_fenced", return_value=True), \
+                patch("app.services.inventory_valuation_transfer.transfer_with_valuation", return_value={"id": "t"}) as valued, \
+                patch("app.services.inventory_valuation_transfer.reverse_transfer_with_valuation",
+                      return_value={"id": "r"}) as reversed_, \
+                patch("app.ai.business_writes.InventoryService") as inventory:
+            self.assertEqual(apply_action(Mock(), "company", "stock_transfer", None, transfer, "key-12345"), {"id": "t"})
+            self.assertEqual(valued.call_args.args[1].idempotency_key, "key-12345")
+            inventory.return_value.transfer_stock.assert_not_called()
+            with patch("app.ai.operations_writes.InventoryService"):
+                self.assertEqual(apply(Mock(), "company", "stock_transfer_reverse", "t", {"notes": "Back"}), {"id": "r"})
+            reversed_.assert_called_once()
+            with self.assertRaisesRegex(HTTPException, "purchase bill"):
+                operational_preview(Mock(), "company", "stock_adjust", str(uuid4()),
+                                    {"store_id": str(uuid4()), "variant_id": None, "direction": "IN", "quantity": "1"})
+
+    def test_cancel_preview_dry_runs_the_real_cancellation_and_rolls_it_back(self):
+        from app.ai.business_writes import destructive_preview
+
+        db = Mock()
+        db.execute.return_value.mappings.return_value.one.return_value = {
+            "status": "POSTED", "purchase_date": "2026-12-01", "receipt_status": "RECEIVED", "receipt_type": "PRODUCT",
+            "line_items": []}
+        with patch("app.services.purchase_ledger.purchase_payment_totals", return_value=(0, 0)), \
+                patch("app.services.document_cancellation.cancel_document",
+                      side_effect=HTTPException(422, "This bill's goods are already counted")) as cancel:
+            with self.assertRaisesRegex(HTTPException, "already counted"):
+                destructive_preview(db, "company", "purchase_cancel", str(uuid4()),
+                                    {"reason": "Wrong", "cancellation_date": "2026-12-05", "reverse_payments": False})
+        self.assertFalse(cancel.call_args.kwargs["commit"])
+        db.begin_nested.return_value.rollback.assert_called_once()
+
     def test_store_adapter_uses_non_committing_service_and_checks_duplicate_codes(self):
         from app.ai.operations_writes import apply, preview
         values = {"name": "Warehouse", "code": "WH", "kind": "warehouse"}
@@ -102,6 +236,8 @@ class OperationsContractTests(unittest.TestCase):
         self.assertIn("draft_contracts", context)
         from app.ai.service import SYSTEM
         data = json.loads(context[len(SYSTEM):])
+        self.assertIn("field_groups", data)
+        self.assertIn("field_groups_rule", data)
         for action in ("purchase_create", "invoice_create", "stock_transfer"):
             contract = data["draft_contracts"][data["available_draft_actions"][action][1]]
             self.assertIn("product_id", contract["nested"]["lines"])
@@ -112,11 +248,36 @@ class OperationsContractTests(unittest.TestCase):
         self.assertIn("fully_paid", purchase["fields"])
         # Optional/$ref dropdowns are offered once; conflicting option sets stay with their own contract.
         self.assertEqual(data["choices"]["payment_mode"], "cash|bank|upi|card|cheque|other")
-        self.assertEqual(data["choices"]["receipt_type"], "PRODUCT|STOCK|SERVICE")
+        self.assertEqual(data["choices"]["receipt_type"], "PRODUCT|SERVICE")
         self.assertIn("vendor", data["choices"]["party_type"])
         loan = data["draft_contracts"][data["available_draft_actions"]["borrowing_create"][1]]
         self.assertEqual(loan["choices"]["direction"], "borrow|repay|lend|collect")
         self.assertIn("image_box", purchase["nested"]["lines"])
+        for key, action in ACTIONS.items():
+            contract = data["draft_contracts"][data["available_draft_actions"][key][1]]
+            fields = contract["fields"].split(",") if contract["fields"] else []
+            expanded = []
+            for field in fields:
+                expanded.extend(data.get("field_groups", {}).get(field, field).split(","))
+            expected = [field for field, info in action.schema.model_fields.items()
+                        if field not in {"idempotency_key", "attachments"} and not info.exclude]
+            if key in {"purchase_create", "invoice_create"}:
+                expected.append("fully_paid")
+            if key == "product_create":
+                expected.extend(("mrp", "buying_price"))
+            self.assertEqual(expanded, expected, key)
+
+    def test_oversized_saved_preferences_still_fail_closed(self):
+        db = Mock()
+        db.execute.side_effect = [
+            Mock(mappings=Mock(return_value=Mock(one=Mock(return_value={"company_name": "Synthetic", "gst_registered": False})))),
+            Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[{"preference": "instructions", "value": "x" * 16000}])))),
+            Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[])))),
+        ]
+        service = AssistantService(db, {"company_id": str(uuid4()), "user_id": str(uuid4())})
+        with self.assertRaises(HTTPException) as error:
+            service.context(uuid4())
+        self.assertEqual(error.exception.status_code, 422)
 
     def test_filters_and_manual_boundaries_are_explicit(self):
         self.assertFalse({"period_close", "period_reopen", "reset_all", "invoice_delete", "online_customer_link"} & set(ACTIONS))
@@ -186,10 +347,12 @@ class OperationsDatabaseTests(AIDatabaseFixture):
             company = self.identity["company_id"]
             vendor = str(db.execute(text("""insert into parties(company_id,party_type,legal_name)
                 values(:company,'vendor','Merge dependency fixture') returning id"""), {"company": company}).scalar_one())
+            db.execute(text("""insert into hsn_masters(company_id,code,description,gst_rate,is_active)
+                values(:company,'7408','Synthetic HSN',18,true) on conflict do nothing"""), {"company": company})
             db.commit()
             inventory = InventoryService(db, company)
-            draft = str(inventory.save_product(ProductInput(name="Merge changing draft", selling_price="10", catalog_visible=False))["id"])
-            target = str(inventory.save_product(ProductInput(name="Merge target", selling_price="10", catalog_visible=False))["id"])
+            draft = str(inventory.save_product(ProductInput(name="Merge changing draft", hsn_code="7408", selling_price="10", catalog_visible=False))["id"])
+            target = str(inventory.save_product(ProductInput(name="Merge target", hsn_code="7408", selling_price="10", catalog_visible=False))["id"])
             db.execute(text("update products set is_draft=true where id=:id"), {"id": draft})
             db.commit()
             inventory.save_offer(draft, VendorOfferInput(vendor_id=vendor, mrp="20", buying_price="8"))
@@ -334,6 +497,9 @@ class OperationsDatabaseTests(AIDatabaseFixture):
                 return outcome["result"]
 
             party = str(post("party_create", {"party_type": "customer_vendor", "legal_name": "Operations fixture vendor", "address": "Synthetic Chennai"})["id"])
+            post("hsn_create", {"code": "9987", "description": "Synthetic service", "gst_rate": "18"})
+            post("store_create", {"code": "N" + uuid4().hex[:5].upper(), "name": "Operations new store",
+                                  "kind": "offline"})
             account = str(post("account_create", {"nickname": "Operations cash", "account_type": "cash",
                 "party_id": party, "is_company_account": False, "opening_balance": "123.45"})["id"])
             post("account_update", {"nickname": "Renamed Operations cash"}, account)
@@ -405,8 +571,10 @@ class OperationsDatabaseTests(AIDatabaseFixture):
             post("movement_attribute", {"external_reference": "OUTSIDE-01", "notes": "Synthetic attribution"}, movement)
             self.assertEqual(db.execute(text("select reference_type from stock_movements where id=:id"), {"id": movement}).scalar_one(), "external_document")
             line = {"product_id": product, "variant_id": variant, "description": "Operations wire", "hsn": "7408", "quantity": "2", "rate": "100", "price_includes_gst": False}
+            post("quotation_create", {"store_id": store, "customer_party_id": party, "quotation_date": today,
+                "place_of_supply": "33 - Tamil Nadu", "lines": [line]})
             purchase = str(post("purchase_create", {"store_id": store, "vendor_party_id": party, "purchase_date": today,
-                "received_now": False, "lines": [line]})["id"])
+                "bill_number": "SYN-OPERATIONS-1", "received_now": False, "lines": [line]})["id"])
             post("purchase_receive", {"receipt_type": None, "received_at": None, "received_notes": "Received synthetic goods"}, purchase)
             post("purchase_payment", {"account_id": account, "amount": "25", "payment_mode": "Cash", "payment_date": today}, purchase)
             post("purchase_cancel", {"reason": "Synthetic cancellation", "cancellation_date": today, "reverse_payments": True}, purchase)

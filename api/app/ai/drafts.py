@@ -295,6 +295,8 @@ class DraftService:
             raise HTTPException(422, error.errors(include_context=False, include_input=False)) from error
         normalized = model.model_dump(mode="json", exclude={"idempotency_key", "attachments"},
                                       exclude_unset=action.key in {"party_update", "account_update"})
+        if action.key == "invoice_create" and "sales_gl_service_attestation" not in model.model_fields_set:
+            normalized.pop("sales_gl_service_attestation", None)
         if action.key == "account_update" and not normalized:
             raise HTTPException(422, "Provide at least one changed account field.")
         preview = None
@@ -355,6 +357,8 @@ class DraftService:
         if action.key == "purchase_bundle_create":
             purchase_payload = preview["purchase_payload"]
             for table, field in (("stores", "store_id"), ("accounts", "account_id")):
+                if field == "account_id" and not purchase_payload[field]:
+                    continue
                 record = self.reference(table, purchase_payload[field])
                 snapshots.append({"table": table, "id": str(record["id"]), "hash": digest(record)})
             if not preview["vendor_to_create"]:

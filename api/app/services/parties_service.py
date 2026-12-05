@@ -57,7 +57,7 @@ class PartiesService:
             query += " and is_active = true"
 
         if search:
-            query += " and (legal_name ilike :search or coalesce(nickname, '') ilike :search or coalesce(phone, '') ilike :search)"
+            query += " and (legal_name ilike :search or coalesce(nickname, '') ilike :search or coalesce(phone, '') ilike :search or id::text ilike :search)"
             params["search"] = f"%{search.strip()}%"
 
         if page_size is not None:
@@ -137,7 +137,6 @@ class PartiesService:
 
     def update(self, party_id: str, payload: PartyUpdate, company_id: str | None, *, commit: bool = True) -> dict:
         resolved_company_id = self._resolve_company_id(company_id)
-
         current = self.db.execute(
             text(
                 """
@@ -161,7 +160,6 @@ class PartiesService:
             changes["party_type"] = normalized
         if "legal_name" in changes and changes["legal_name"] is not None:
             changes["legal_name"] = str(changes["legal_name"]).strip()
-
         values.update(changes)
 
         updated = self.db.execute(

@@ -8,6 +8,7 @@ from tempfile import TemporaryFile
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.schemas.accounts import (
@@ -19,6 +20,8 @@ from app.schemas.accounts import (
     PeriodLockReopen,
     TransactionReverseCreate,
 )
+from app.services.access import allowed_stores, is_super
+from app.services.payment_accounts import assert_pay_out_account, link_upi_to_only_bank
 from app.services.borrowing_ledger import OPENING_DIRECTIONS, available_repayment, lock_borrowing_party, lock_transaction_borrowing
 from app.services.purchase_ledger import sync_purchase_payments
 from app.services.collection_ledger import (
@@ -27,10 +30,12 @@ from app.services.collection_ledger import (
     sync_invoice_without_receivable,
     sync_receivable,
 )
-from app.services.period_lock_service import assert_period_open, ensure_period_locks_table
+from app.services.period_lock_service import assert_period_open, ensure_period_locks_table, lock_period_for_write
 from app.services.documents_service import DocumentsService
 from app.services.posting_service import replay_posting, finish_posting
 from app.services.runtime_schema import managed_schema
+from app.services.refund_settlements import PENDING_REFUND_SQL
+from app.services import borrowing_gl, cash_gl, purchase_gst_test_guard, purchase_payment_gl, sales_collection_gl, sales_gst_test_guard
 
 
 class AccountsService:
@@ -280,27 +285,18 @@ class AccountsService:
             "daily": "day",
             "weekly": "week",
             "monthly": "month",
+            "quarterly": "quarter",
+            "half_yearly": "half_year",
             "yearly": "year",
+            "financial_yearly": "financial_year",
         }
         if normalized_period not in period_sql_map:
-            raise HTTPException(status_code=422, detail="period must be daily, weekly, monthly, or yearly")
+            raise HTTPException(
+                status_code=422,
+                detail="period must be daily, weekly, monthly, quarterly, half_yearly, yearly, or financial_yearly",
+            )
 
         today = date.today()
-        if from_date:
-            try:
-                from_value = date.fromisoformat(from_date)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail="from_date must be YYYY-MM-DD") from exc
-        else:
-            if normalized_period == "daily":
-                from_value = today
-            elif normalized_period == "weekly":
-                from_value = today - timedelta(days=6)
-            elif normalized_period == "monthly":
-                from_value = today.replace(day=1)
-            else:
-                from_value = today.replace(month=1, day=1)
-
         if to_date:
             try:
                 to_value = date.fromisoformat(to_date)
@@ -308,6 +304,31 @@ class AccountsService:
                 raise HTTPException(status_code=422, detail="to_date must be YYYY-MM-DD") from exc
         else:
             to_value = today
+
+        anchor = to_value
+        if from_date:
+            try:
+                from_value = date.fromisoformat(from_date)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="from_date must be YYYY-MM-DD") from exc
+        else:
+            if normalized_period == "daily":
+                from_value = anchor
+            elif normalized_period == "weekly":
+                from_value = anchor - timedelta(days=6)
+            elif normalized_period == "monthly":
+                from_value = anchor.replace(day=1)
+            elif normalized_period == "quarterly":
+                from_value = anchor.replace(month=((anchor.month - 1) // 3) * 3 + 1, day=1)
+            elif normalized_period == "half_yearly":
+                if anchor.month < 4:
+                    from_value = date(anchor.year - 1, 10, 1)
+                else:
+                    from_value = date(anchor.year, 4 if anchor.month < 10 else 10, 1)
+            elif normalized_period == "financial_yearly":
+                from_value = date(anchor.year if anchor.month >= 4 else anchor.year - 1, 4, 1)
+            else:
+                from_value = anchor.replace(month=1, day=1)
 
         if from_value > to_value:
             raise HTTPException(status_code=422, detail="from_date cannot be greater than to_date")
@@ -322,75 +343,132 @@ class AccountsService:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"{field_name} must be YYYY-MM-DD") from exc
 
-    def list_accounts(self, company_id: str | None, active_only: bool = True) -> dict:
+    _ACCOUNT_SELECT = """
+        select a.id, a.company_id, a.nickname, a.account_type,
+               coalesce(to_jsonb(a)->>'payment_channel', a.account_type) as payment_channel,
+               a.store_id, s.name as store_name, m.ledger_account_id, g.name as ledger_name,
+               to_jsonb(g)->>'account_group' as ledger_group,
+               to_jsonb(a)->>'deposits_into_account_id' as deposits_into_account_id,
+               a.party_id, a.holder_name, a.phone, a.email, a.opening_balance, a.is_company_account, a.is_active
+        from accounts a
+        left join stores s on s.company_id = a.company_id and s.id = a.store_id
+        left join cash_gl_mappings m on m.company_id = a.company_id and m.account_id = a.id
+        left join gl_accounts g on g.company_id = a.company_id and g.id = m.ledger_account_id
+        where a.company_id = :company_id
+    """
+
+    def _account_row(self, company_id: str, account_id) -> dict:
+        row = self.db.execute(text(self._ACCOUNT_SELECT + " and a.id = :account_id"),
+                              {"company_id": company_id, "account_id": str(account_id)}).mappings().first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Account not found")
+        return dict(row)
+
+    def _classification_installed(self) -> bool:
+        return bool(self.db.execute(text(
+            "select to_regprocedure('public.link_money_account_ledger(uuid,uuid)') is not null")).scalar_one())
+
+    def _assert_store(self, company_id: str, store_id) -> None:
+        if store_id is None:
+            return
+        if not self.db.execute(text("select 1 from stores where company_id=:company and id=:store and is_active"),
+                               {"company": company_id, "store": str(store_id)}).first():
+            raise HTTPException(status_code=422, detail="Choose an active store of this business")
+
+    def _opening_balance_ledger(self, company_id: str) -> str:
+        """Owner's capital ledger that balances money already in an account when it is first added."""
+        found = self.db.execute(text("select id from gl_accounts where company_id=:company and code='OPENING-BALANCES'"),
+                                {"company": company_id}).scalar_one_or_none()
+        if found:
+            return str(found)
+        return str(self.db.execute(text("""insert into gl_accounts(company_id,code,name,account_type,account_group)
+            values(:company,'OPENING-BALANCES','Opening balances (money already in accounts at start)','equity','capital_account')
+            returning id"""), {"company": company_id}).scalar_one())
+
+    def list_accounts(self, company_id: str | None, active_only: bool = True, store_id: str | None = None) -> dict:
         self._ensure_account_extensions()
         resolved_company_id = self._resolve_company_id(company_id)
-        query = """
-            select id, company_id, nickname, account_type, party_id, holder_name, phone, email, opening_balance, is_company_account, is_active
-            from accounts
-            where company_id = :company_id
-        """
+        query = self._ACCOUNT_SELECT
         params: dict[str, object] = {"company_id": resolved_company_id}
         if active_only:
-            query += " and is_active = true"
-        query += " order by nickname asc"
+            query += " and a.is_active = true"
+        if store_id:
+            query += " and (a.store_id = :store_id or a.store_id is null)"
+            params["store_id"] = store_id
+        identity = self.db.info.get("tenant_context") or {}
+        if identity and not is_super(identity) and identity.get("modules") is not None \
+                and "accounts" not in identity["modules"]:
+            # Billing-only members see company accounts and their own stores' accounts, never personal ones.
+            stores = allowed_stores(identity)
+            query += " and a.party_id is null"
+            if stores is not None:
+                query += " and (a.store_id is null or cast(a.store_id as text) = any(:allowed_stores))"
+                params["allowed_stores"] = stores
+        query += " order by a.nickname asc"
 
         rows = self.db.execute(text(query), params).mappings().all()
         return {"items": [dict(r) for r in rows]}
 
-    def create_account(self, company_id: str | None, payload: AccountCreate, *, commit: bool = True) -> dict:
+    def create_account(self, company_id: str | None, payload: AccountCreate, *, commit: bool = True,
+                       link_ledger: bool = True) -> dict:
         self._ensure_account_extensions()
         resolved_company_id = self._resolve_company_id(company_id)
         self._assert_company_account_uniqueness(
             company_id=resolved_company_id,
             is_company_account=payload.is_company_account,
         )
+        self._assert_store(resolved_company_id, payload.store_id)
+        classified = self._classification_installed()
+        if payload.store_id and payload.party_id:
+            raise HTTPException(status_code=422, detail="A store account belongs to the business, not to a person")
+        if not classified and (payload.store_id or payload.payment_channel):
+            raise HTTPException(status_code=503, detail="Account classification migration is not installed")
+        ledger_posting = (classified and payload.party_id is None and payload.opening_balance != 0
+                          and cash_gl.locked_active(self.db, resolved_company_id))
+        opening = Decimal("0") if ledger_posting else payload.opening_balance
+        channel = payload.payment_channel or (payload.account_type if payload.account_type != "bank" else None)
+        columns = "company_id, nickname, account_type, party_id, holder_name, phone, email, opening_balance, is_company_account"
+        values = ":company_id, :nickname, :account_type, :party_id, :holder_name, :phone, :email, :opening_balance, :is_company_account"
+        if classified:
+            columns += ", store_id, payment_channel"
+            values += ", :store_id, :payment_channel"
 
-        row = self.db.execute(
-            text(
-                """
-                insert into accounts (
-                    company_id,
-                    nickname,
-                    account_type,
-                    party_id,
-                    holder_name,
-                    phone,
-                    email,
-                    opening_balance,
-                    is_company_account
-                ) values (
-                    :company_id,
-                    :nickname,
-                    :account_type,
-                    :party_id,
-                    :holder_name,
-                    :phone,
-                    :email,
-                    :opening_balance,
-                    :is_company_account
-                )
-                returning id, company_id, nickname, account_type, party_id, holder_name, phone, email, opening_balance, is_company_account, is_active
-                """
-            ),
+        account_id = self.db.execute(
+            text(f"insert into accounts ({columns}) values ({values}) returning id"),
             {
                 "company_id": resolved_company_id,
                 "nickname": payload.nickname.strip(),
-                "account_type": payload.account_type.strip(),
+                "account_type": "cash" if channel == "cash" else payload.account_type.strip(),
+                "payment_channel": channel or payload.account_type.strip(),
+                "store_id": str(payload.store_id) if payload.store_id else None,
                 "party_id": str(payload.party_id) if payload.party_id else None,
                 "holder_name": payload.holder_name,
                 "phone": payload.phone,
                 "email": payload.email,
-                "opening_balance": payload.opening_balance,
+                "opening_balance": opening,
                 "is_company_account": payload.is_company_account,
             },
-        ).mappings().first()
+        ).scalar_one_or_none()
+        if not account_id:
+            raise HTTPException(status_code=500, detail="Failed to create account")
+        if classified and payload.party_id is None and cash_gl.available() and link_ledger:
+            self.db.execute(text("select public.link_money_account_ledger(:company, :account)"),
+                            {"company": resolved_company_id, "account": str(account_id)})
+        if classified and payload.party_id is None and channel in (None, "bank") and payload.account_type.strip() == "bank":
+            link_upi_to_only_bank(self.db, resolved_company_id)
+        if ledger_posting:
+            amount = abs(payload.opening_balance)
+            self.create_transaction(resolved_company_id, AccountTransactionCreate(
+                from_account_id=None if payload.opening_balance > 0 else account_id,
+                to_account_id=account_id if payload.opening_balance > 0 else None,
+                amount=amount, category="opening_balance",
+                description=f"Opening balance of {payload.nickname.strip()}",
+                counterpart_ledger_account_id=self._opening_balance_ledger(resolved_company_id),
+            ), commit=False)
+        row = self._account_row(resolved_company_id, account_id)
         if commit:
             self.db.commit()
-
-        if not row:
-            raise HTTPException(status_code=500, detail="Failed to create account")
-        return dict(row)
+        return row
 
     def update_account(self, account_id: str, company_id: str | None, payload: AccountUpdate, *, commit: bool = True) -> dict:
         self._ensure_account_extensions()
@@ -450,7 +528,30 @@ class AccountsService:
             is_company_account=bool(values["is_company_account"]),
             excluding_account_id=account_id,
         )
-
+        classification = {key: changes[key] for key in ("store_id", "payment_channel") if key in changes}
+        if classification:
+            if not self._classification_installed():
+                raise HTTPException(status_code=503, detail="Account classification migration is not installed")
+            existing = self._account_row(resolved_company_id, account_id)
+            store_changed = str(classification.get("store_id", existing["store_id"]) or "") != str(existing["store_id"] or "")
+            channel_changed = classification.get("payment_channel", existing["payment_channel"]) != existing["payment_channel"]
+            used = self.db.execute(text("""select 1 from account_transactions where company_id=:company
+                and (from_account_id=:account or to_account_id=:account) limit 1"""),
+                {"company": resolved_company_id, "account": account_id}).first()
+            if store_changed and used:
+                raise HTTPException(status_code=422, detail="This account already has money movements, so its store cannot change. Create a new account for the other store.")
+            if channel_changed and existing["ledger_account_id"]:
+                raise HTTPException(status_code=422, detail="This account is already linked to its ledger, so its kind cannot change. Create a new account instead.")
+            if store_changed:
+                self._assert_store(resolved_company_id, classification.get("store_id"))
+            if "payment_channel" in classification and classification["payment_channel"]:
+                values["account_type"] = "cash" if classification["payment_channel"] == "cash" else "bank"
+            classification_update = {
+                "company": resolved_company_id, "account": account_id,
+                "store": str(classification.get("store_id", existing["store_id"]) or "") or None,
+                "channel": classification.get("payment_channel")}
+        else:
+            classification_update = None
         row = self.db.execute(
             text(
                 """
@@ -484,12 +585,40 @@ class AccountsService:
                 "is_active": values["is_active"],
             },
         ).mappings().first()
-        if commit:
-            self.db.commit()
-
         if not row:
             raise HTTPException(status_code=500, detail="Failed to update account")
-        return dict(row)
+        if classification_update:
+            self.db.execute(text("""update accounts set store_id=cast(:store as uuid),
+                    payment_channel=coalesce(cast(:channel as text), payment_channel)
+                where company_id=:company and id=:account"""), classification_update)
+        if "deposits_into_account_id" in changes:
+            self._set_deposits_into(resolved_company_id, account_id, changes["deposits_into_account_id"])
+        if self._classification_installed() and cash_gl.available() and row["party_id"] is None:
+            self.db.execute(text("select public.link_money_account_ledger(:company, :account)"),
+                            {"company": resolved_company_id, "account": account_id})
+        result = self._account_row(resolved_company_id, account_id) if self._classification_installed() else dict(row)
+        if commit:
+            self.db.commit()
+        return result
+
+    def _set_deposits_into(self, company_id: str, account_id: str, target) -> None:
+        """Point a UPI account at the bank account its QR pays into, or clear it."""
+        installed = self.db.execute(text("""select exists(select 1 from information_schema.columns
+            where table_schema='public' and table_name='accounts' and column_name='deposits_into_account_id')""")).scalar_one()
+        if not installed:
+            raise HTTPException(status_code=503, detail="UPI bank linking migration is not installed")
+        account = self._account_row(company_id, account_id)
+        if target is not None:
+            if account["payment_channel"] != "upi":
+                raise HTTPException(status_code=422, detail="Only a UPI account can send its money into a bank account")
+            bank = self.db.execute(text("""select coalesce(to_jsonb(a)->>'payment_channel', a.account_type) from accounts a
+                where a.company_id=:company and a.id=cast(:id as uuid) and a.is_active and a.party_id is null"""),
+                {"company": company_id, "id": str(target)}).scalar()
+            if bank not in ("bank", "other") or str(target) == str(account_id):
+                raise HTTPException(status_code=422, detail="Choose an active bank account of this business")
+        self.db.execute(text("""update accounts set deposits_into_account_id=cast(:target as uuid)
+            where company_id=:company and id=cast(:account as uuid)"""),
+            {"company": company_id, "account": str(account_id), "target": str(target) if target else None})
 
     def list_transactions(
         self,
@@ -511,7 +640,7 @@ class AccountsService:
         if from_value and to_value and from_value > to_value:
             raise HTTPException(status_code=422, detail="from_date cannot be greater than to_date")
 
-        query = """
+        query = f"""
             select
                 t.id,
                 t.company_id,
@@ -539,7 +668,8 @@ class AccountsService:
                                         where rev.company_id = t.company_id
                                             and rev.reversal_of_transaction_id = t.id
                                 ) as is_reversed,
-                t.created_at
+                t.created_at,
+                {PENDING_REFUND_SQL} as is_pending_refund
             from account_transactions t
             left join accounts fa on fa.id = t.from_account_id
             left join accounts ta on ta.id = t.to_account_id
@@ -602,7 +732,7 @@ class AccountsService:
         resolved_company_id = self._resolve_company_id(company_id)
         as_of_date = self._parse_iso_date(as_of, "as_of") or date.today()
 
-        query = """
+        query = f"""
             select
                 a.id as account_id,
                 a.nickname as account_name,
@@ -631,10 +761,11 @@ class AccountsService:
                         0::numeric as outflow,
                         1 as entry_count,
                         transaction_date
-                    from account_transactions
-                    where company_id = :company_id
-                      and to_account_id is not null
-                      and transaction_date <= :as_of_date
+                    from account_transactions t
+                    where t.company_id = :company_id
+                      and t.to_account_id is not null
+                      and t.transaction_date <= :as_of_date
+                      and not {PENDING_REFUND_SQL}
 
                     union all
 
@@ -644,10 +775,11 @@ class AccountsService:
                         amount as outflow,
                         1 as entry_count,
                         transaction_date
-                    from account_transactions
-                    where company_id = :company_id
-                      and from_account_id is not null
-                      and transaction_date <= :as_of_date
+                    from account_transactions t
+                    where t.company_id = :company_id
+                      and t.from_account_id is not null
+                      and t.transaction_date <= :as_of_date
+                      and not {PENDING_REFUND_SQL}
                 ) ledger
                 group by account_id
             ) totals on totals.account_id = a.id
@@ -700,6 +832,16 @@ class AccountsService:
             from_date=from_date,
             to_date=to_date,
         )
+        if period_sql == "half_year":
+            period_expression = """date_trunc('year', t.transaction_date::timestamp - interval '3 months')
+                + interval '3 months' + case when extract(month from t.transaction_date) < 4
+                    or extract(month from t.transaction_date) >= 10
+                    then interval '6 months' else interval '0 months' end"""
+        elif period_sql == "financial_year":
+            period_expression = """date_trunc('year', t.transaction_date::timestamp - interval '3 months')
+                + interval '3 months'"""
+        else:
+            period_expression = f"date_trunc('{period_sql}', t.transaction_date::timestamp)"
 
         safe_limit = min(max(limit, 1), 10000)
         params: dict[str, object] = {
@@ -713,7 +855,7 @@ class AccountsService:
             select
                 t.id as transaction_id,
                 t.transaction_date,
-                to_char(date_trunc('{period_sql}', t.transaction_date::timestamp), 'YYYY-MM-DD') as period_key,
+                to_char({period_expression}, 'YYYY-MM-DD') as period_key,
                 case
                     when t.from_account_id is not null and t.to_account_id is not null then 'TRANSFER'
                     when t.from_account_id is not null then 'OUTFLOW'
@@ -737,7 +879,8 @@ class AccountsService:
                                         where rev.company_id = t.company_id
                                             and rev.reversal_of_transaction_id = t.id
                                 ) as is_reversed,
-                t.created_at
+                t.created_at,
+                {PENDING_REFUND_SQL} as is_pending_refund
             from account_transactions t
             left join accounts fa on fa.id = t.from_account_id
             left join accounts ta on ta.id = t.to_account_id
@@ -757,13 +900,14 @@ class AccountsService:
             from app.services.pagination import cursor_page, decode_cursor
             boundary = decode_cursor(cursor, ("transaction_date", "created_at", "id"))
             aggregate_query = f"""
-                select to_char(date_trunc('{period_sql}', t.transaction_date::timestamp), 'YYYY-MM-DD') as period_key,
+                select to_char({period_expression}, 'YYYY-MM-DD') as period_key,
                     count(*) as entry_count,
                     coalesce(sum(t.amount) filter (where t.from_account_id is null), 0) as total_inflow,
                     coalesce(sum(t.amount) filter (where t.from_account_id is not null and t.to_account_id is null), 0) as total_outflow,
                     coalesce(sum(t.amount) filter (where t.from_account_id is not null and t.to_account_id is not null), 0) as total_transfer
                 from account_transactions t
                 where t.company_id = :company_id and t.transaction_date between :from_date and :to_date
+                  and not {PENDING_REFUND_SQL}
             """
             if category:
                 aggregate_query += " and t.category = :category"
@@ -796,6 +940,8 @@ class AccountsService:
 
         bucket_map: dict[str, dict[str, float | int | str]] = {}
         for item in items:
+            if item.get("is_pending_refund"):
+                continue
             key = str(item["period_key"])
             if key not in bucket_map:
                 bucket_map[key] = {
@@ -842,9 +988,14 @@ class AccountsService:
             "buckets": buckets,
         }
 
-    def create_transaction(self, company_id: str | None, payload: AccountTransactionCreate, *, commit: bool = True) -> dict:
+    def create_transaction(self, company_id: str | None, payload: AccountTransactionCreate, *,
+                           commit: bool = True, reviewed_expense: bool = False) -> dict:
         self._ensure_transaction_extensions()
         resolved_company_id = self._resolve_company_id(company_id)
+        lock_period_for_write(self.db, resolved_company_id, "Account transaction")
+        cash_posting = cash_gl.locked_active(self.db, resolved_company_id)
+        if not cash_posting and payload.counterpart_ledger_account_id is not None:
+            raise HTTPException(422, "Cash ledger posting is not active for this workspace")
         if not payload.from_account_id and not payload.to_account_id:
             raise HTTPException(status_code=422, detail="Either from_account_id or to_account_id is required")
         if payload.amount <= 0:
@@ -893,11 +1044,20 @@ class AccountsService:
             transaction_date=transaction_date,
             action_label="Posting account transaction",
         )
+        # Money paid from (or received into) a store's own account belongs to that store; otherwise the
+        # database default store applies and the movement counts as company-level.
+        account_store = self.db.execute(text("""
+            select coalesce((select store_id from accounts where company_id=:company_id and id=cast(:from_account_id as uuid)),
+                            (select store_id from accounts where company_id=:company_id and id=cast(:to_account_id as uuid)))
+        """), {"company_id": resolved_company_id,
+               "from_account_id": str(payload.from_account_id) if payload.from_account_id else None,
+               "to_account_id": str(payload.to_account_id) if payload.to_account_id else None}).scalar()
         row = self.db.execute(
             text(
                 """
                 insert into account_transactions (
                     company_id,
+                    store_id,
                     from_account_id,
                     to_account_id,
                     amount,
@@ -908,6 +1068,7 @@ class AccountsService:
                     transaction_date
                 ) values (
                     :company_id,
+                    :store_id,
                     :from_account_id,
                     :to_account_id,
                     :amount,
@@ -936,6 +1097,7 @@ class AccountsService:
             ),
             {
                 "company_id": resolved_company_id,
+                "store_id": str(account_store) if account_store else None,
                 "from_account_id": payload.from_account_id,
                 "to_account_id": payload.to_account_id,
                 "amount": payload.amount,
@@ -946,11 +1108,13 @@ class AccountsService:
                 "transaction_date": transaction_date,
             },
         ).mappings().first()
-        if commit:
-            self.db.commit()
-
         if not row:
             raise HTTPException(status_code=500, detail="Failed to create transaction")
+        if cash_posting:
+            cash_gl.post(self.db, resolved_company_id, row, payload.counterpart_ledger_account_id,
+                         reviewed_expense=reviewed_expense)
+        if commit:
+            self.db.commit()
         return dict(row)
 
     def create_business_payment(self, company_id: str | None, payload: BusinessPaymentCreate, *, commit: bool = True) -> dict:
@@ -958,6 +1122,24 @@ class AccountsService:
         self._ensure_borrowings_table()
         self._ensure_transaction_extensions()
         resolved_company_id = self._resolve_company_id(company_id)
+        lock_period_for_write(self.db, resolved_company_id, "Business payment")
+        assert_pay_out_account(self.db, resolved_company_id, payload.from_account_id)
+        cash_posting = cash_gl.locked_active(self.db, resolved_company_id)
+        if not cash_posting and payload.expense_ledger_account_id is not None:
+            raise HTTPException(422, "Cash ledger posting is not active for this workspace")
+        if cash_posting and (payload.purpose.strip().lower() != "expense" or payload.expense_ledger_account_id is None):
+            raise HTTPException(422, "With ledger posting active, record store expenses with an expense ledger; "
+                                     "pay vendors from Purchases and settle loans from Borrowings")
+        if cash_posting:
+            from app.services import expense_gl_review
+
+            result = expense_gl_review.record_business_expense(self.db, payload)
+            if commit:
+                self.db.commit()
+            return result
+        if ((self.db.info.get("tenant_context") or {}).get("company_id")
+                and borrowing_gl.was_activated(self.db, resolved_company_id)):
+            raise HTTPException(503, "Business payments are unavailable for this borrowing GL tenant")
         cached=replay_posting(self.db,resolved_company_id,"business_payment",payload)
         if cached is not None:
             return cached
@@ -1007,12 +1189,13 @@ class AccountsService:
         if not account:
             raise HTTPException(status_code=404, detail="Source account not found")
 
-        if not account["is_company_account"] and payload.create_borrowing and not account["party_id"]:
+        create_borrowing = payload.create_borrowing and not cash_posting
+        if not account["is_company_account"] and create_borrowing and not account["party_id"]:
             raise HTTPException(
                 status_code=422,
                 detail="Non-company account must be linked to a party to auto-record borrowing",
             )
-        if not account["is_company_account"] and payload.create_borrowing:
+        if not account["is_company_account"] and create_borrowing:
             lock_borrowing_party(self.db, resolved_company_id, str(account["party_id"]))
 
         transaction_date = payload.transaction_date or date.today()
@@ -1080,16 +1263,23 @@ class AccountsService:
                     + (f" - {related_party_name}" if related_party_name else "")
                 ),
                 "transaction_date": transaction_date,
-                "source_type": purpose,
-                "source_id": related_party_id,
+                "source_type": None if cash_posting else purpose,
+                "source_id": None if cash_posting else related_party_id,
             },
         ).mappings().first()
 
         if not tx:
             raise HTTPException(status_code=500, detail="Failed to create business payment")
+        if cash_posting:
+            ledger_type = self.db.execute(text("""
+                select account_type from gl_accounts where company_id=:company and id=:id and is_active
+            """), {"company": resolved_company_id, "id": str(payload.expense_ledger_account_id)}).scalar()
+            if ledger_type != "expense":
+                raise HTTPException(422, "Select an active expense ledger for this payment")
+            cash_gl.post(self.db, resolved_company_id, tx, payload.expense_ledger_account_id)
 
         borrowing_id: str | None = None
-        if not account["is_company_account"] and payload.create_borrowing:
+        if not account["is_company_account"] and create_borrowing:
             borrowing = self.db.execute(
                 text(
                     """
@@ -1211,11 +1401,14 @@ class AccountsService:
         self._ensure_transaction_extensions()
         self._ensure_borrowings_table()
         resolved_company_id = self._resolve_company_id(company_id)
+        lock_period_for_write(self.db, resolved_company_id, "Transaction reversal")
+        cash_posting = cash_gl.locked_active(self.db, resolved_company_id)
 
         source = self.db.execute(
             text(
                 """
-                select source_type, source_id, category, from_account_id, amount, transaction_date
+                select source_type, source_id, category, from_account_id, amount, transaction_date,
+                       to_jsonb(account_transactions)->>'cash_gl_voucher_id' as linked_cash_voucher
                 from account_transactions
                 where id = :transaction_id and company_id = :company_id
                 """
@@ -1224,6 +1417,49 @@ class AccountsService:
         ).mappings().first()
         if not source:
             raise HTTPException(status_code=404, detail="Transaction not found")
+        if not cash_posting and source.get("linked_cash_voucher"):
+            raise HTTPException(503, "This transaction is linked to the cash ledger, which is currently unavailable")
+        if (cash_posting and source["source_type"] is None
+                and self.db.execute(text("select to_regclass('public.test_gst_refund_payouts')")).scalar_one() is not None
+                and self.db.execute(text("""select 1 from public.test_gst_refund_payouts
+                    where company_id=:company and transaction_id=:transaction"""),
+                    {"company": resolved_company_id, "transaction": transaction_id}).scalar_one_or_none() is not None):
+            raise HTTPException(422, "Test GST refund payouts cannot be reversed")
+        if (cash_posting and source["source_type"] is None
+                and self.db.execute(text("select to_regclass('public.test_gst_partial_refund_payouts')")).scalar_one() is not None
+                and self.db.execute(text("""select 1 from public.test_gst_partial_refund_payouts
+                    where company_id=:company and transaction_id=:transaction"""),
+                    {"company": resolved_company_id, "transaction": transaction_id}).scalar_one_or_none() is not None):
+            raise HTTPException(422, "Test GST partial refund payouts cannot be reversed")
+        borrowing_posting = False
+        if source["source_type"] == "borrowing":
+            if cash_posting and borrowing_gl.available():
+                borrowing_posting = borrowing_gl.active(self.db, resolved_company_id)
+            elif (self.db.info.get("tenant_context") or {}).get("company_id"):
+                if borrowing_gl.was_activated(self.db, resolved_company_id):
+                    raise HTTPException(503, "Borrowing GL is active for this tenant but currently unavailable")
+        collection_posting = False
+        gst_collection_posting = False
+        if cash_posting and source["source_type"] == "receivable_payment":
+            gst_collection_posting = sales_gst_test_guard.is_linked_collection(
+                self.db, resolved_company_id, transaction_id)
+            if gst_collection_posting:
+                sales_gst_test_guard.require_collection_authorized(self.db, resolved_company_id)
+            else:
+                sales_collection_gl.require_authorized(self.db, resolved_company_id)
+                collection_posting = True
+        purchase_posting = False
+        gst_purchase_payment_posting = False
+        if cash_posting and source["source_type"] == "purchase_payment":
+            gst_purchase_payment_posting = purchase_gst_test_guard.is_linked_payment(
+                self.db, resolved_company_id, transaction_id)
+            if gst_purchase_payment_posting:
+                purchase_gst_test_guard.require_payment_authorized(self.db, resolved_company_id)
+            else:
+                purchase_payment_gl.require_authorized(self.db, resolved_company_id)
+                purchase_posting = True
+        if cash_posting and source["source_type"] is not None and not borrowing_posting and not collection_posting and not gst_collection_posting and not purchase_posting and not gst_purchase_payment_posting:
+            raise HTTPException(422, "Only linked manual transactions can be reversed while cash ledger is active")
         borrowing = self._lock_reversal_source(resolved_company_id, transaction_id, dict(source))
 
         original = self.db.execute(
@@ -1259,6 +1495,13 @@ class AccountsService:
 
         if original["reversal_of_transaction_id"]:
             raise HTTPException(status_code=422, detail="Reversal transactions cannot be reversed again")
+        if cash_posting:
+            linked = self.db.execute(text("""
+                select cash_gl_voucher_id from account_transactions
+                where company_id=:company and id=:id
+            """), {"company": resolved_company_id, "id": transaction_id}).scalar_one()
+            if not linked:
+                raise HTTPException(422, "Only linked manual transactions can be reversed while cash ledger is active")
 
         already_reversed = self.db.execute(
             text(
@@ -1275,11 +1518,33 @@ class AccountsService:
             },
         ).scalar_one_or_none()
         if already_reversed:
+            if cash_posting:
+                prior = self.db.execute(text("""
+                    select id,company_id,from_account_id,to_account_id,amount,payment_mode,reference,
+                           category,description,transaction_date,source_type,source_id,
+                           reversal_of_transaction_id,created_at,cash_gl_voucher_id
+                    from account_transactions where company_id=:company and id=:id
+                """), {"company": resolved_company_id, "id": already_reversed}).mappings().one()
+                if (not prior["cash_gl_voucher_id"]
+                        or payload.transaction_date is not None and payload.transaction_date != prior["transaction_date"]
+                        or payload.reference is not None and payload.reference != prior["reference"]
+                        or payload.notes is not None and payload.notes != prior["description"]):
+                    raise HTTPException(409, "Transaction already reversed with different details")
+                original_out, reversal_out = dict(original), dict(prior)
+                original_out["is_reversed"] = True
+                for item in (original_out, reversal_out):
+                    item["direction"] = ("TRANSFER" if item["from_account_id"] and item["to_account_id"]
+                                         else "OUTFLOW" if item["from_account_id"] else "INFLOW")
+                return {"original_transaction": original_out, "reversal_transaction": reversal_out}
             raise HTTPException(status_code=422, detail="Transaction already reversed")
 
-        reversal_date = payload.transaction_date or date.today()
+        refund_today = self.db.execute(text("select current_date")).scalar_one() if (
+            gst_collection_posting or gst_purchase_payment_posting) else None
+        reversal_date = payload.transaction_date or refund_today or date.today()
         if reversal_date < original["transaction_date"]:
             raise HTTPException(422, "Reversal date cannot precede the original transaction")
+        if refund_today is not None and reversal_date > refund_today:
+            raise HTTPException(422, "An actual test GST refund cannot be dated in the future")
         if borrowing and borrowing["direction"] in OPENING_DIRECTIONS:
             available = available_repayment(
                 self.db, resolved_company_id, str(borrowing["party_id"]), reversal_date, borrowing["direction"]
@@ -1296,9 +1561,9 @@ class AccountsService:
         reverse_reference = payload.reference or original["reference"]
         reverse_description = payload.notes or f"Reversal of transaction {original['id']}"
 
-        reversal = self.db.execute(
-            text(
-                """
+        try:
+            reversal = self.db.execute(
+                text("""
                 insert into account_transactions (
                     company_id,
                     from_account_id,
@@ -1341,24 +1606,45 @@ class AccountsService:
                     source_id,
                     reversal_of_transaction_id,
                     created_at
-                """
-            ),
-            {
-                "company_id": resolved_company_id,
-                "from_account_id": original["to_account_id"],
-                "to_account_id": original["from_account_id"],
-                "amount": original["amount"],
-                "payment_mode": original["payment_mode"],
-                "reference": reverse_reference,
-                "category": original["category"],
-                "description": reverse_description,
-                "transaction_date": reversal_date,
-                "source_type": "reversal",
-                "source_id": original["id"],
-                "reversal_of_transaction_id": original["id"],
-            },
-        ).mappings().first()
+                """),
+                {
+                    "company_id": resolved_company_id,
+                    "from_account_id": original["to_account_id"],
+                    "to_account_id": original["from_account_id"],
+                    "amount": original["amount"],
+                    "payment_mode": original["payment_mode"],
+                    "reference": reverse_reference,
+                    "category": original["category"],
+                    "description": reverse_description,
+                    "transaction_date": reversal_date,
+                    "source_type": "reversal",
+                    "source_id": original["id"],
+                    "reversal_of_transaction_id": original["id"],
+                },
+            ).mappings().first()
+        except DBAPIError as exc:
+            message = getattr(getattr(exc.orig, "diag", None), "message_primary", "")
+            if borrowing_posting and message.startswith("Reverse settlements first; reversal date"):
+                raise HTTPException(422, message) from None
+            if borrowing_posting and "not database-allowlisted" in message:
+                raise HTTPException(503, "Borrowing GL is active but this tenant is not database-allowlisted") from None
+            raise
 
+        if not reversal:
+            raise HTTPException(status_code=500, detail="Failed to create reversal transaction")
+        if cash_posting:
+            if borrowing_posting:
+                borrowing_gl.reverse(self.db, resolved_company_id, original, reversal)
+            elif collection_posting:
+                sales_collection_gl.reverse(self.db, resolved_company_id, original, reversal)
+            elif gst_collection_posting:
+                sales_gst_test_guard.reverse_collection(self.db, resolved_company_id, original, reversal)
+            elif gst_purchase_payment_posting:
+                purchase_gst_test_guard.reverse_payment(self.db, resolved_company_id, original, reversal)
+            elif purchase_posting:
+                purchase_payment_gl.reverse(self.db, resolved_company_id, original, reversal)
+            else:
+                cash_gl.reverse(self.db, resolved_company_id, original, reversal)
         if reversal and original["category"] not in {"business_purchase", "business_billing", "business_expense"}:
             self._apply_source_reversal_effects(
                 company_id=resolved_company_id,
@@ -1431,6 +1717,8 @@ class AccountsService:
 
     def close_period(self, company_id: str | None, payload: PeriodLockCreate) -> dict:
         resolved_company_id = self._resolve_company_id(company_id)
+        from app.services.period_lock_service import lock_period_for_write
+        lock_period_for_write(self.db, resolved_company_id, "Closing a period")
         ensure_period_locks_table(self.db)
 
         if payload.period_start > payload.period_end:
@@ -1504,6 +1792,8 @@ class AccountsService:
 
     def reopen_period(self, lock_id: str, company_id: str | None, payload: PeriodLockReopen) -> dict:
         resolved_company_id = self._resolve_company_id(company_id)
+        from app.services.period_lock_service import lock_period_for_write
+        lock_period_for_write(self.db, resolved_company_id, "Reopening a period")
         ensure_period_locks_table(self.db)
 
         row = self.db.execute(
@@ -1554,12 +1844,13 @@ class AccountsService:
             if journal:
                 writer.writerow(["transaction_date", "period_key", "direction", "amount", "from_account",
                                  "to_account", "payment_mode", "reference", "category", "description",
-                                 "source_type", "source_id", "created_at"])
+                                 "source_type", "source_id", "created_at", "is_pending_refund"])
                 period, from_value, to_value, _ = self._resolve_journal_window(period, from_date, to_date)
                 from_date, to_date = from_value.isoformat(), to_value.isoformat()
             else:
                 writer.writerow(["transaction_date", "direction", "amount", "from_account", "to_account",
-                                 "payment_mode", "reference", "category", "source_type", "description", "created_at"])
+                                 "payment_mode", "reference", "category", "source_type", "description", "created_at",
+                                 "is_pending_refund"])
             cursor = None
             while True:
                 if journal:
@@ -1582,6 +1873,7 @@ class AccountsService:
                     else:
                         row.extend([item.get("source_type") or "", item.get("description") or ""])
                     row.append(item.get("created_at"))
+                    row.append(bool(item.get("is_pending_refund")))
                     writer.writerow(row)
                 next_cursor = page["next_cursor"]
                 if not next_cursor:
@@ -1629,6 +1921,7 @@ class AccountsService:
                 "source_type",
                 "description",
                 "created_at",
+                "is_pending_refund",
             ]
         )
         for item in data["items"]:
@@ -1645,6 +1938,7 @@ class AccountsService:
                     item.get("source_type") or "",
                     item.get("description") or "",
                     item.get("created_at"),
+                    bool(item.get("is_pending_refund")),
                 ]
             )
         return output.getvalue()
@@ -1686,6 +1980,7 @@ class AccountsService:
                 "source_type",
                 "source_id",
                 "created_at",
+                "is_pending_refund",
             ]
         )
         for item in data["items"]:
@@ -1704,6 +1999,7 @@ class AccountsService:
                     item.get("source_type") or "",
                     item.get("source_id") or "",
                     item.get("created_at"),
+                    bool(item.get("is_pending_refund")),
                 ]
             )
         return output.getvalue()

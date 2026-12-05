@@ -1,11 +1,13 @@
 import { FloatingAlert } from "../components/Notifications";
 import { useDraftState } from "../features/drafts";
 import { FormEvent, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Download, Save, Trash2, Upload } from "lucide-react";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { TransactionDeletionPanel } from "../components/TransactionDeletionPanel";
 import { TenantAISettings } from "../components/TenantAISettings";
+import { FirstDaySetup } from "./SetupWizardPage";
+import { useSetupProgress } from "../features/setupProgress";
 import { api } from "../api";
 import { toAssetUrl } from "../features/catalog/utils";
 import { DEFAULT_INVOICE_SETTINGS } from "../features/invoiceSettings";
@@ -73,6 +75,14 @@ function AssetInput({ label, value, disabled, onChange, onError, privateAsset = 
 }
 
 export function CompanySetupPage() {
+  const progress = useSetupProgress();
+  const [params, setParams] = useSearchParams();
+  const runAgain = params.get("again") === "1";
+  const firstDayAvailable = progress.loaded && (!progress.complete || runAgain);
+  const requested = params.get("tab") ?? (window.location.hash ? "details" : null);
+  const tab: "first-day" | "details" | null = requested === "first-day" || requested === "details" ? requested
+    : !progress.loaded ? null : progress.complete ? "details" : "first-day";
+  const showTab = (next: "first-day" | "details") => setParams(next === "details" ? { tab: "details" } : { tab: next, ...(runAgain ? { again: "1" } : {}) });
   const [company, setCompany] = useDraftState<CompanySetup | null>("company.profile", null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -199,11 +209,47 @@ export function CompanySetupPage() {
       <section className="company-setup-heading">
         <PortalHomeLink />
         <h1>Company Setup</h1>
+        {firstDayAvailable
+          ? <p className="setup-wizard-intro">Setting up for the first time? Start with the <strong>First-day setup</strong> tab — it walks
+            through business details, shops, what the business already has (cash, bank, stock, dues and loans), opening the books, and owner's money, in plain words.</p>
+          : progress.complete
+            ? <p className="setup-wizard-intro">First-day setup is complete. Change business details, invoices and the storefront here.
+              Bank accounts, opening balances and ledgers are managed in <Link to="/portal/accounting/bank-accounts">Accounting →
+              Bank accounts &amp; opening balances</Link>. <Link to="/portal/company?tab=first-day&again=1">Run first-day setup again</Link></p>
+            : null}
       </section>
+      {firstDayAvailable || tab === "first-day" ? <nav className="company-setup-tabs" role="tablist" aria-label="Company Setup">
+        <button type="button" role="tab" aria-selected={tab === "first-day"} className={tab === "first-day" ? "active" : ""}
+          onClick={() => showTab("first-day")}>First-day setup</button>
+        <button type="button" role="tab" aria-selected={tab === "details"} className={tab === "details" ? "active" : ""}
+          onClick={() => showTab("details")}>Company details</button>
+      </nav> : null}
+      {tab === "first-day"
+        ? progress.complete && !runAgain
+          ? <section className="company-setup-section" role="status">
+            <h2>✓ Setup complete — you're ready to trade</h2>
+            <p><strong>Next:</strong> add your products in <Link to="/portal/inventory">Product Inventory</Link>, record the stock you
+              bought in <Link to="/portal/purchases">Purchases</Link>, then make your first bill in <Link to="/portal/billing">Sales
+              &amp; Quotations</Link>.</p>
+            <p>To change something set up on the first day:</p>
+            <ul>
+              <li>Business name, address, GST, invoices and storefront: the <Link to="/portal/company?tab=details">Company
+                details</Link> tab.</li>
+              <li>A new shop or warehouse: <Link to="/portal/stores">Stores &amp; Warehouses</Link> (its cash drawer, UPI and card
+                machine accounts and their ledgers are created automatically).</li>
+              <li>A new bank account with its opening balance: <Link to="/portal/accounting/bank-accounts">Accounting → Bank accounts
+                &amp; opening balances</Link>.</li>
+              <li>Loans and their interest: <Link to="/portal/settlements">Accounting → Borrowing &amp; Lending</Link>.</li>
+            </ul>
+          </section>
+          : <FirstDaySetup progress={progress} />
+        : null}
+      {tab === "details" ? <>
       <nav className="company-setup-nav" aria-label="Company settings sections">
         <Link to="/portal/policies">Store Policies</Link>
         <Link to="/portal/storefront-design">Storefront Design</Link>
         <a href="#company-profile">Profile & Contact</a>
+        <Link to="/portal/accounting/bank-accounts">Bank Accounts (Accounting)</Link>
         <a href="#storefront-copy">Storefront Copy</a>
         <a href="#storefront-display">Storefront Display</a>
         <a href="#portal-settings">Portal Settings</a>
@@ -232,7 +278,7 @@ export function CompanySetupPage() {
             <label className="company-field-wide">Registered Address<textarea rows={4} maxLength={2000} value={company.address || ""} onChange={(event) => update({ address: event.target.value })} /></label>
             <label className="ops-toggle"><input type="checkbox" checked={company.gst_registered !== false} onChange={(event) => update({ gst_registered: event.target.checked })} />GST registered for sales documents</label>
             <p className="ops-copy-note">This setting does not determine legal eligibility and does not model composition or other special GST regimes. Confirm your setting and document type with your CA before issuing documents.</p>
-            {company.gst_registered === false ? <p className="ops-copy-note">With this setting off, sales documents are issued as Bills of Supply without GST. Purchase bills still record the GST your vendors charge.</p> : null}
+            {company.gst_registered === false ? <p className="ops-copy-note">With this setting off, sales documents are issued as Bills of Supply without GST. Purchase bills still record the GST your suppliers charge.</p> : null}
             <label>GSTIN<input pattern="[0-9]{2}[A-Z0-9]{13}" maxLength={15} disabled={company.gst_registered === false} value={company.gst_number || ""} onChange={(event) => update({ gst_number: event.target.value.toUpperCase() })} /></label>
             <label>WhatsApp number (default for all stores)<input placeholder="+919876543210" value={company.whatsapp_number || ""} onChange={(event) => update({ whatsapp_number: event.target.value })} /></label>
             <label>Udyam Number<input maxLength={50} value={company.udyam_number || ""} onChange={(event) => update({ udyam_number: event.target.value })} /></label>
@@ -312,6 +358,7 @@ export function CompanySetupPage() {
         </div>
       </form> : null}
       <TransactionDeletionPanel />
+      </> : null}
     </main>
   );
 }

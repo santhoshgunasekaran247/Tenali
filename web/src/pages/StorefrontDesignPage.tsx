@@ -12,7 +12,7 @@ import { CLASSIC_COPY_FIELDS, classicSections } from "../features/catalog/classi
 import { storefrontPreviewSections } from "../features/catalog/storefrontPreview";
 import { BOUTIQUE_IMAGES } from "../features/catalog/boutiqueImages";
 import { HERITAGE_IMAGES, SUPERMARKET_IMAGES, JEWELLERY_IMAGES } from "../features/catalog/themeImages";
-import { isStorefrontHref, MAX_STOREFRONT_MENU_ITEMS, storefrontHeaderMenu, storefrontLinkDefinitions, storefrontSectionTargets, type StorefrontLinkDefinition, type StorefrontLinkSetting } from "../features/catalog/storefrontLinks";
+import { isStorefrontHref, MAX_STOREFRONT_MENU_ITEMS, sectionLabelCode, storefrontHeaderMenu, storefrontLinkDefinitions, storefrontSectionTargets, type StorefrontLinkDefinition, type StorefrontLinkSetting } from "../features/catalog/storefrontLinks";
 import type { CatalogStorefrontPreviewResponse, CompanySetup, CompanyUpdateInput, StorefrontMenuItem, StorefrontSection, StorefrontTemplate } from "../types";
 
 type SectionOptions = {
@@ -44,10 +44,11 @@ type PreviewMessage = {
   sections: StorefrontSection[];
 };
 
-function ActionField({ definition, value, targets, onChange, requireDestination = false }: {
+function ActionField({ definition, value, targets, labels = [], onChange, requireDestination = false }: {
   definition: StorefrontLinkDefinition;
   value?: StorefrontLinkSetting;
   targets: Array<{ href: string; label: string }>;
+  labels?: Array<{ href: string; label: string }>;
   onChange: (value: StorefrontLinkSetting) => void;
   requireDestination?: boolean;
 }) {
@@ -59,7 +60,7 @@ function ActionField({ definition, value, targets, onChange, requireDestination 
     { href: "/login", label: "Staff sign-in" }, { href: "/policies/tenant", label: "Store policies" },
   ];
   const href = value?.href || "";
-  const customUrl = custom || (!!href && ![...targets, ...pages].some(target => target.href === href));
+  const customUrl = custom || (!!href && ![...targets, ...labels, ...pages].some(target => target.href === href));
   const invalid = !!href && !isStorefrontHref(href);
   return <details className="storefront-design-section">
     <summary><strong>{definition.title}</strong></summary>
@@ -73,6 +74,7 @@ function ActionField({ definition, value, targets, onChange, requireDestination 
         {!requireDestination ? <option value="">Default destination{definition.href ? ` (${definition.href})` : " (selected catalogue item)"}</option> : null}
         <optgroup label="Homepage sections">{targets.map(target => <option key={target.href} value={target.href}>{target.label}</option>)}</optgroup>
         <optgroup label="Store pages">{pages.map(target => <option key={target.href} value={target.href}>{target.label}</option>)}</optgroup>
+        {labels.length ? <optgroup label="Product labels">{labels.map(target => <option key={target.href} value={target.href}>{target.label}</option>)}</optgroup> : null}
         <option value="custom">Custom URL, email or phone</option>
       </select></label>
       {customUrl ? <label>Custom destination<input maxLength={2048} value={href} placeholder="https://example.com, /brand?q=gift, mailto: or tel:"
@@ -142,6 +144,7 @@ export function StorefrontDesignPage() {
   const [previewScaleMode, setPreviewScaleMode] = useState<"fit" | "actual">("fit");
   const [useSamples, setUseSamples] = useState(false);
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
+  const [productLabels, setProductLabels] = useState<Array<{ code: string; name: string; product_ids: string[] }>>([]);
   const previewCanvas = useRef<HTMLDivElement>(null);
   const iframe = useRef<HTMLIFrameElement>(null);
 
@@ -184,6 +187,13 @@ export function StorefrontDesignPage() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => api.productTags()).then(tags => { if (active) setProductLabels(tags.map(({ code, name, product_ids }) => ({ code, name, product_ids: product_ids || [] }))); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
   const sendPreview = useCallback(() => {
     if (!company || !previewData) return;
     const message: PreviewMessage = {
@@ -195,10 +205,11 @@ export function StorefrontDesignPage() {
         logo_url: company.logo_url,
         storefront_content: company.storefront_content,
       },
-      sections: storefrontPreviewSections(sections, previewData, company.storefront_template || "current", useSamples),
+      sections: storefrontPreviewSections(sections, previewData, company.storefront_template || "current", useSamples,
+        Object.fromEntries(productLabels.map(tag => [tag.code, tag.product_ids]))),
     };
     iframe.current?.contentWindow?.postMessage(message, window.location.origin);
-  }, [company, sections, previewData, useSamples]);
+  }, [company, sections, previewData, useSamples, productLabels]);
 
   useEffect(() => { sendPreview(); }, [sendPreview]);
 
@@ -222,6 +233,7 @@ export function StorefrontDesignPage() {
   const productCount = useMemo(() => options?.products.length || 0, [options]);
   const linkDefinitions = company ? storefrontLinkDefinitions(company, sections) : [];
   const linkTargets = storefrontSectionTargets(sections, company?.storefront_template || "current");
+  const labelTargets = productLabels.map(tag => ({ href: `/brand?label=${encodeURIComponent(tag.code)}`, label: tag.name }));
   const headerMenu = company ? storefrontHeaderMenu(company) : [];
 
   const updateCompany = (patch: Partial<CompanyUpdateInput>) => {
@@ -231,10 +243,10 @@ export function StorefrontDesignPage() {
   const updateHeaderMenu = (items: StorefrontMenuItem[]) => {
     if (company) updateCompany({ storefront_content: { ...company.storefront_content, header_menu: items } });
   };
-  const addHeaderMenuItem = () => {
+  const addHeaderMenuItem = (label = "New menu item", href = "/") => {
     let index = 1;
     while (headerMenu.some(item => item.key === `menu-${index}`)) index++;
-    updateHeaderMenu([...headerMenu, { key: `menu-${index}`, label: "New menu item", href: "/", is_enabled: true }]);
+    updateHeaderMenu([...headerMenu, { key: `menu-${index}`, label, href, is_enabled: true }]);
   };
   const moveHeaderMenuItem = (index: number, direction: -1 | 1) => {
     const next = [...headerMenu];
@@ -243,7 +255,7 @@ export function StorefrontDesignPage() {
     updateHeaderMenu(next);
   };
   const actionField = (definition: StorefrontLinkDefinition) => <ActionField key={definition.key}
-    definition={definition} value={company?.storefront_content.links?.[definition.key]} targets={linkTargets}
+    definition={definition} value={company?.storefront_content.links?.[definition.key]} targets={linkTargets} labels={labelTargets}
     onChange={value => {
       if (company) updateCompany({ storefront_content: { ...company.storefront_content,
         links: { ...company.storefront_content.links, [definition.key]: value } } });
@@ -271,17 +283,17 @@ export function StorefrontDesignPage() {
     setSections(previous => previous.map(section => section.section_key === sectionKey ? { ...section, ...patch } : section));
     setMessage("");
   };
-  const addSection = (sectionType: StorefrontSection["section_type"]) => {
+  const addSection = (sectionType: StorefrontSection["section_type"], label?: { code: string; name: string; product_ids: string[] }) => {
     const sectionKey = `custom-${Date.now()}`;
     setSections(previous => [...previous, {
       section_key: sectionKey,
       section_type: sectionType,
-      title: sectionType === "hero" ? "Welcome to our store" : sectionType === "products" ? "New collection" : sectionType === "categories" ? "Shop categories" : "Featured brands",
+      title: label ? label.name : sectionType === "hero" ? "Welcome to our store" : sectionType === "products" ? "New collection" : sectionType === "categories" ? "Shop categories" : "Featured brands",
       eyebrow: "",
       description: "",
       sort_order: previous.length,
       is_enabled: true,
-      configuration: { image_ratio: "square" },
+      configuration: label ? { image_ratio: "square", source_label: label.code } : { image_ratio: "square" },
       product_ids: [],
       category_ids: [],
       brand_ids: [],
@@ -400,7 +412,7 @@ export function StorefrontDesignPage() {
         </details>
         <details className="storefront-design-control-group">
           <summary className="storefront-design-section-heading"><h3>Homepage sections</h3><span>{sections.length + 5}</span></summary>
-          <p>Reorder, hide or edit any section. Select products, categories and brands manually; these choices are separate from product tags.</p>
+          <p>Reorder, hide or edit any section. Product sections can show products you pick by hand, or every product with a label you choose.</p>
           <p>Each section contains its own links and buttons. Destinations can be enabled homepage sections, store pages or custom URLs.</p>
           <details className="storefront-design-section">
             <summary><strong>Header</strong><span>Fixed at top</span></summary>
@@ -418,7 +430,7 @@ export function StorefrontDesignPage() {
               <p>Add, reorder, hide or remove up to 9 primary menu items. Cart and account controls remain separate.</p>
               {headerMenu.map((item, index) => <div key={item.key} className="storefront-design-menu-item">
                 <ActionField requireDestination definition={{ key: item.key, title: `Menu ${index + 1}: ${item.label}`,
-                  label: item.label, href: item.href, group: "Header menu" }} value={item} targets={linkTargets}
+                  label: item.label, href: item.href, group: "Header menu" }} value={item} targets={linkTargets} labels={labelTargets}
                   onChange={value => updateHeaderMenu(headerMenu.map((entry, position) => position === index
                     ? { ...entry, label: value.label ?? entry.label, href: value.href ?? entry.href } : entry))} />
                 <div className="storefront-design-menu-tools">
@@ -434,8 +446,20 @@ export function StorefrontDesignPage() {
                 </div>
               </div>)}
               <button type="button" className="ops-link-btn" disabled={headerMenu.length >= MAX_STOREFRONT_MENU_ITEMS}
-                onClick={addHeaderMenuItem}>
+                onClick={() => addHeaderMenuItem()}>
                 <Plus size={15} aria-hidden="true" />Add menu item</button>
+              {labelTargets.length ? <label>Add a product label as a menu item<select value="" disabled={headerMenu.length >= MAX_STOREFRONT_MENU_ITEMS}
+                onChange={event => {
+                  const target = labelTargets.find(item => item.href === event.target.value);
+                  if (!target) return;
+                  const code = new URLSearchParams(target.href.split("?")[1]).get("label");
+                  const labelSection = sections.find(section => section.is_enabled && sectionLabelCode(section) === code);
+                  addHeaderMenuItem(target.label, labelSection ? `/#section-${labelSection.section_key}` : target.href);
+                }}>
+                <option value="">Choose a label…</option>
+                {labelTargets.map(target => <option key={target.href} value={target.href}
+                  disabled={headerMenu.some(item => item.href === target.href)}>{target.label}</option>)}
+              </select><small>If the label has a homepage section, the menu item scrolls to it; otherwise it opens a page with every product that has this label.</small></label> : null}
               <h4>Account, cart and header links</h4>
               {linkDefinitions.filter(definition => definition.group === "Header").map(actionField)}
               <label>My Account menu text<input maxLength={80} value={company.storefront_content.navigation.account_menu || "My Account"}
@@ -451,8 +475,11 @@ export function StorefrontDesignPage() {
             const setPriorityIds = (ids: string[]) => updateSection(section.section_key,
               section.section_type === "products" ? { product_ids: ids }
                 : section.section_type === "categories" ? { category_ids: ids } : { brand_ids: ids });
+            const sourceLabel = section.section_type === "products" && typeof section.configuration.source_label === "string" ? section.configuration.source_label : "";
+            const sourceLabelInfo = productLabels.find(tag => tag.code === sourceLabel);
+            const sourceLabelIds = new Set(sourceLabelInfo?.product_ids || []);
             const choices = section.section_type === "products"
-              ? (options?.products || []).map(item => [item.id, `${item.name}${item.brand_name ? ` · ${item.brand_name}` : ""}${item.is_active && item.catalog_visible ? "" : " (not visible)"}`] as const)
+              ? (options?.products || []).filter(item => !sourceLabel || sourceLabelIds.has(item.id)).map(item => [item.id, `${item.name}${item.brand_name ? ` · ${item.brand_name}` : ""}${item.is_active && item.catalog_visible ? "" : " (not visible)"}`] as const)
               : section.section_type === "categories"
                 ? (options?.categories || []).map(item => [item.id, `${item.name}${item.is_active ? "" : " (inactive)"}`] as const)
                 : (options?.brands || []).map(item => [item.id, `${item.name}${item.is_active ? "" : " (inactive)"}`] as const);
@@ -520,7 +547,28 @@ export function StorefrontDesignPage() {
                     onChange={event => updateSection(section.section_key, { configuration: { ...section.configuration, [key]: event.target.value } })} />
                 </label>)}
                 <label className="storefront-design-checkbox"><input type="checkbox" checked={section.is_enabled} onChange={event => updateSection(section.section_key, { is_enabled: event.target.checked })} />Show section</label>
-                {section.section_type !== "hero" ? <><label>Prioritise {section.section_type}
+                {section.section_type === "products" ? <label>Show products from<select aria-label={`Products source for ${section.title}`} value={sourceLabel} onChange={event => {
+                  const code = event.target.value;
+                  const { source_label, ...configuration } = section.configuration;
+                  const tag = productLabels.find(item => item.code === code);
+                  const titleIsDefault = !section.title || section.title === "New collection" || productLabels.some(item => item.name === section.title);
+                  updateSection(section.section_key, {
+                    configuration: code ? { ...configuration, source_label: code } : configuration,
+                    product_ids: tag ? (section.product_ids || []).filter(id => tag.product_ids.includes(id)) : section.product_ids,
+                    ...(tag && !classicSlot && titleIsDefault ? { title: tag.name } : {}),
+                  });
+                }}>
+                  <option value="">Products I pick by hand</option>
+                  {sourceLabel && !sourceLabelInfo ? <option value={sourceLabel}>Missing label: {sourceLabel}</option> : null}
+                  {productLabels.map(tag => <option key={tag.code} value={tag.code}>Label: {tag.name} ({tag.product_ids.length})</option>)}
+                </select>
+                  <small>{sourceLabel
+                    ? sourceLabelInfo
+                      ? `Every product with the "${sourceLabelInfo.name}" label shows here, and “View all” opens all of them. Add or remove products by ticking the label on the product.`
+                      : "This label no longer exists. Choose another label or pick products by hand before saving."
+                    : "Choose a label to fill this section automatically, or pick products by hand below."}</small>
+                </label> : null}
+                {section.section_type !== "hero" ? <><label>{sourceLabel ? "Order products in this label" : `Prioritise ${section.section_type}`}
                   <select multiple size={Math.min(7, Math.max(3, choices.length))} value={selectedIds}
                     onChange={event => {
                       const chosen = Array.from(event.currentTarget.selectedOptions, option => option.value);
@@ -528,8 +576,9 @@ export function StorefrontDesignPage() {
                     }}>
                     {choices.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                   </select>
-                  {section.section_type === "products" ? <span>{productCount} catalogue products available</span> : null}
-                  <small>Selected items appear first in the order below; all other active items follow. Use Ctrl / Cmd to select more than one.</small>
+                  {section.section_type === "products" ? <span>{sourceLabel ? `${choices.length} products have this label` : `${productCount} catalogue products available`}</span> : null}
+                  <small>{sourceLabel ? "Select products to show them first, in the order below; other products with this label follow. This order is also used on the label's “View all” page."
+                    : "Selected items appear first in the order below; all other active items follow."} Use Ctrl / Cmd to select more than one.</small>
                 </label>
                 {selectedIds.length > 1 ? <ol className="storefront-design-priorities" data-priority-for={section.section_key}>
                   {selectedIds.map((id, priority) => {
@@ -545,8 +594,8 @@ export function StorefrontDesignPage() {
                     </li>;
                   })}
                 </ol> : null}
-                <label className="storefront-design-checkbox"><input type="checkbox" checked={section.configuration.selected_only === true}
-                  onChange={event => updateSection(section.section_key, { configuration: { ...section.configuration, selected_only: event.target.checked } })} />Show only selected {section.section_type}</label></> : null}
+                {sourceLabel ? null : <label className="storefront-design-checkbox"><input type="checkbox" checked={section.configuration.selected_only === true}
+                  onChange={event => updateSection(section.section_key, { configuration: { ...section.configuration, selected_only: event.target.checked } })} />Show only selected {section.section_type}</label>}</> : null}
                 <div className="storefront-design-section-actions">
                   <button type="button" className="ops-link-btn" aria-label="Move section up" disabled={index === 0} onClick={() => moveSection(index, -1)}><ChevronUp size={15} />Move up</button>
                   <button type="button" className="ops-link-btn" aria-label="Move section down" disabled={index === sections.length - 1} onClick={() => moveSection(index, 1)}><ChevronDown size={15} />Move down</button>
@@ -561,6 +610,16 @@ export function StorefrontDesignPage() {
             <button type="button" onClick={() => addSection("categories")}><Plus size={15} />Categories</button>
             <button type="button" onClick={() => addSection("brands")}><Plus size={15} />Brands</button>
           </div>
+          {productLabels.length ? <label className="storefront-design-add-label">Add a section for a product label
+            <select value="" onChange={event => {
+              const tag = productLabels.find(item => item.code === event.target.value);
+              if (tag) addSection("products", tag);
+            }}>
+              <option value="">Choose a label…</option>
+              {productLabels.map(tag => <option key={tag.code} value={tag.code}>{tag.name} ({tag.product_ids.length} products)</option>)}
+            </select>
+            <small>The section shows every product with that label. Once saved it can be picked as a header menu destination, and “View all” opens the full label page.</small>
+          </label> : <p className="storefront-design-hint">Create product labels (for example “Best seller” or “Diwali specials”) on the product page, then add them here as homepage sections.</p>}
           {(["why", "contact", "about"] as const).map(slot => <details className="storefront-design-section" key={slot}>
             <summary><strong>{slot === "why" ? "Why" : slot === "contact" ? "Contact" : "About / collection story"}</strong><span>Shared content</span></summary>
             <div className="storefront-design-section-fields">

@@ -3,11 +3,12 @@ import { FloatingAlert } from "../components/Notifications";
 import { useDraftState } from "../features/drafts";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { PartySelect } from "../components/PartySelect";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { receivablesClient } from "../features/receivablesClient";
+import { testGstCollectionsEnabled } from "../features/generalLedger";
 import { PortalHomeLink } from "../components/PortalHomeLink";
-import type { Account, Party, Receivable, ReceivableReminderLog } from "../types";
+import type { Account, Party, Receivable, ReceivableReminderLog, TestGstCollection } from "../types";
 
 type ReceivableForm = {
   party_id: string;
@@ -139,9 +140,79 @@ export function ReceivablesPage() {
   const [historyFilters, setHistoryFilters] = useState<ReminderHistoryFilters>(
     EMPTY_HISTORY_FILTERS
   );
+  const [gstHistoryTarget, setGstHistoryTarget] = useState<Receivable | null>(null);
+  const [gstHistory, setGstHistory] = useState<TestGstCollection[]>([]);
+  const [gstHistoryCursors, setGstHistoryCursors] = useState<Array<string | null>>([null]);
+  const [gstHistoryPage, setGstHistoryPage] = useState(0);
+  const [gstHistoryNext, setGstHistoryNext] = useState<string | null>(null);
+  const [gstHistoryLoading, setGstHistoryLoading] = useState(false);
+  const [gstHistoryError, setGstHistoryError] = useState("");
+  const [gstHistoryRefresh, setGstHistoryRefresh] = useState(0);
+  const [gstRefundDate, setGstRefundDate] = useState("");
+  const [gstRefunding, setGstRefunding] = useState(false);
+  const gstHistoryVersion = useRef(0);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const remindersRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!gstHistoryTarget) return;
+    const version = ++gstHistoryVersion.current;
+    setGstHistoryLoading(true);
+    setGstHistoryError("");
+    setGstHistory([]);
+    setGstHistoryNext(null);
+    api.testGstCollections(gstHistoryTarget.id, gstHistoryCursors[gstHistoryPage])
+      .then(result => {
+        if (version !== gstHistoryVersion.current) return;
+        if (!Array.isArray(result.items) || (result.next_cursor !== null && typeof result.next_cursor !== "string")
+            || result.items.some(item => !item || typeof item.id !== "string" || !item.id
+              || typeof item.transaction_id !== "string" || !item.transaction_id
+              || typeof item.account_name !== "string" || typeof item.amount !== "string"
+              || !/^\d+\.\d{2}$/.test(item.amount) || typeof item.payment_date !== "string"
+              || typeof item.payment_mode !== "string" || (item.reference !== null && typeof item.reference !== "string")
+              || (item.reversed_at !== null && typeof item.reversed_at !== "string")
+              || (item.reversal_date !== null && typeof item.reversal_date !== "string")
+              || ((item.reversed_at === null) !== (item.reversal_date === null)))) {
+          throw new Error("Collection history response is incomplete or invalid.");
+        }
+        setGstHistory(result.items);
+        setGstHistoryNext(result.next_cursor);
+      })
+      .catch(failure => {
+        if (version === gstHistoryVersion.current) setGstHistoryError(
+          failure instanceof Error ? failure.message : "Unable to load GST collections.");
+      })
+      .finally(() => { if (version === gstHistoryVersion.current) setGstHistoryLoading(false); });
+    return () => { gstHistoryVersion.current++; };
+  }, [gstHistoryTarget, gstHistoryCursors, gstHistoryPage, gstHistoryRefresh]);
+
+  async function refundTestGstCollection(payment: TestGstCollection) {
+    if (!gstRefundDate || gstRefundDate < payment.payment_date) {
+      setGstHistoryError("Enter the actual refund date, not earlier than the payment date.");
+      return;
+    }
+    if (!window.confirm(
+      `Record a refund of ${payment.amount} from ${payment.account_name} on ${gstRefundDate} for payment ${payment.id}? ` +
+      "This does not send money. Continue only if the entire refund has actually been paid from that account."
+    )) return;
+    setGstRefunding(true);
+    setGstHistoryError("");
+    try {
+      await api.reverseAccountTransaction(payment.transaction_id, { transaction_date: gstRefundDate });
+      setGstRefundDate("");
+      gstHistoryVersion.current++;
+      setGstHistory([]); setGstHistoryNext(null); setGstHistoryLoading(true);
+      setGstHistoryRefresh(value => value + 1);
+      setSelectionRefresh(value => value + 1);
+      await Promise.all([load(), loadDue()]);
+      setSuccess("Refund recorded. No payment was sent by this action.");
+    } catch (failure) {
+      setGstHistoryError(failure instanceof Error ? failure.message : "Unable to record refund. Refresh before retrying.");
+    } finally {
+      setGstRefunding(false);
+    }
+  }
 
   useEffect(() => {
     if (badDebtTarget) badDebtDialog.current?.showModal();
@@ -446,11 +517,11 @@ export function ReceivablesPage() {
     <div className="ops-page finance-ops-page">
       <section className="ops-hero">
         <PortalHomeLink />
-        <p className="eyebrow">Operations</p>
-        <h1>Receivables & Collections</h1>
+        <p className="eyebrow">Accounting</p>
+        <h1>Customer Collections</h1>
         <p>
-          Track outstanding sales, confirm collection mode and account receipt, set reminders,
-          and mark bad debt when required.
+          See which customers still owe you, record money when they pay, set reminders, and write off amounts you won't get.
+          Next: check card payouts in <Link to="/portal/accounting/card-settlements">Card settlements</Link>.
         </p>
       </section>
 
@@ -459,7 +530,7 @@ export function ReceivablesPage() {
       <section className="ops-grid">
         <article className="ops-card">
           <div className="ops-card-head">
-            <h2>Create Receivable</h2>
+            <h2>Add money a customer owes</h2>
           </div>
           <form className="ops-form" onSubmit={createReceivable}>
             <PartySelect parties={parties} value={receivableForm.party_id} label="Contact" required
@@ -517,7 +588,7 @@ export function ReceivablesPage() {
               />
             </label>
             <button className="btn" type="submit" disabled={saving}>
-              {saving ? "Saving..." : "Create Receivable"}
+              {saving ? "Saving..." : "Add money owed"}
             </button>
           </form>
         </article>
@@ -526,6 +597,10 @@ export function ReceivablesPage() {
           <div className="ops-card-head">
             <h2>Collect Payment</h2>
           </div>
+          {testGstCollectionsEnabled() ? <p className="ops-copy-note" role="note">
+            Made a mistake? Undo a payment from Cash &amp; bank, and only after the money has actually gone back to the customer.
+            Undo all payments on a bill before cancelling it.
+          </p> : null}
           <form className="ops-form" onSubmit={collect}>
             <label>Search open receivables
               <input type="search" value={selectionSearch} placeholder="Contact or reference"
@@ -635,7 +710,7 @@ export function ReceivablesPage() {
       <section className="ops-grid ops-grid-single">
         <article className="ops-card ops-list-card">
           <div className="ops-card-head">
-            <h2>Receivable Ledger</h2>
+            <h2>Who owes us</h2>
             <span className="catalog-count">{ledgerRows.length} records on this page</span>
           </div>
 
@@ -672,7 +747,7 @@ export function ReceivablesPage() {
               Refresh
             </button>
             <button className="btn" type="button" onClick={exportArAgingCsv}>
-              Export AR Aging
+              Download who owes us (by age)
             </button>
           </div>
 
@@ -709,6 +784,14 @@ export function ReceivablesPage() {
                       <td>{item.status}</td>
                       <td>{item.reminder_date || item.due_date || "-"}</td>
                       <td>
+                        {testGstCollectionsEnabled() && item.invoice_id ? <button
+                          className="ops-link-btn" type="button" disabled={gstRefunding}
+                          onClick={() => {
+                            gstHistoryVersion.current++;
+                            setGstHistory([]); setGstHistoryNext(null); setGstHistoryError(""); setGstHistoryLoading(true);
+                            setGstHistoryTarget(item); setGstHistoryCursors([null]); setGstHistoryPage(0); setGstRefundDate("");
+                          }}
+                        >GST collections</button> : null}
                         {(item.status === "UNPAID" || item.status === "PARTIAL") && (
                           <>
                             <button
@@ -737,6 +820,36 @@ export function ReceivablesPage() {
             </table>
           </div>
           <CursorPagination size={ledgerSize} page={ledgerPage} hasNext={!!ledgerNext} busy={loading} onSize={size => { setLedgerSize(size); setLedgerCursors([null]); setLedgerPage(0); }} onPrevious={() => setLedgerPage(page => page - 1)} onNext={() => { if (ledgerNext) { setLedgerCursors(previous => [...previous.slice(0, ledgerPage + 1), ledgerNext]); setLedgerPage(page => page + 1); } }} />
+          {testGstCollectionsEnabled() && gstHistoryTarget ? <section>
+            <h3>GST collections · {gstHistoryTarget.reference || gstHistoryTarget.party_name}</h3>
+            <p role="note">Only linked GST collections are shown. Recording a refund does not send money.
+              Refund the whole collection from its original account before recording it here. If the result is uncertain,
+              refresh this history before retrying; do not pay twice.</p>
+            {gstHistoryError ? <p className="ops-error" role="alert">{gstHistoryError}</p> : null}
+            {gstHistoryLoading ? <p>Loading GST collections...</p> : null}
+            {!gstHistoryLoading && !gstHistoryError && !gstHistory.length ? <p>No linked GST collections on this page.</p> : null}
+            {gstHistory.length ? <div className="ops-table-wrap"><table className="ops-table">
+              <thead><tr><th>Payment date</th><th>Reference / payment ID</th><th>Account</th><th>Mode</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>{gstHistory.map(item => <tr key={item.id}>
+                <td>{item.payment_date}</td><td>{item.reference || "No reference"} · {item.id}</td>
+                <td>{item.account_name}</td><td>{item.payment_mode}</td><td>{item.amount}</td>
+                <td>{item.reversed_at ? `Refunded ${item.reversal_date || ""}` : "Collected"}</td>
+                <td>{!item.reversed_at ? <button type="button" className="ops-link-btn"
+                  disabled={gstHistoryLoading || gstRefunding}
+                  onClick={() => void refundTestGstCollection(item)}>Record whole refund</button> : null}</td>
+              </tr>)}</tbody>
+            </table></div> : null}
+            <label>Actual refund date <input type="date" value={gstRefundDate} disabled={gstRefunding}
+              onChange={event => setGstRefundDate(event.target.value)} /></label>
+            <div>
+              <button type="button" className="btn" disabled={gstHistoryPage === 0 || gstHistoryLoading || gstRefunding}
+                onClick={() => { gstHistoryVersion.current++; setGstHistory([]); setGstHistoryLoading(true); setGstHistoryPage(value => value - 1); }}>Previous collections</button>
+              <button type="button" className="btn" disabled={!gstHistoryNext || gstHistoryLoading || gstRefunding}
+                onClick={() => { if (gstHistoryNext) { gstHistoryVersion.current++; setGstHistory([]); setGstHistoryLoading(true); setGstHistoryCursors(previous => [...previous.slice(0, gstHistoryPage + 1), gstHistoryNext]); setGstHistoryPage(value => value + 1); } }}>Next collections</button>
+              <button type="button" className="btn" disabled={gstHistoryLoading || gstRefunding}
+                onClick={() => { gstHistoryVersion.current++; setGstHistory([]); setGstHistoryLoading(true); setGstHistoryRefresh(value => value + 1); }}>Refresh collections</button>
+            </div>
+          </section> : null}
         </article>
 
         <article className="ops-card ops-list-card" ref={remindersRef}>

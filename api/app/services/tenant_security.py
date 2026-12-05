@@ -5,6 +5,8 @@ import ipaddress
 import re
 import secrets
 
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PASSWORD_ITERATIONS = 600_000
@@ -90,6 +92,20 @@ class MemberCreate(BaseModel):
     display_name: str = Field(min_length=1, max_length=150)
     email: str = Field(max_length=254)
     password: str = Field(min_length=12, max_length=128)
-    role: str = Field(pattern=r"^(admin|staff|viewer)$")
+    role: str | None = Field(default=None, pattern=r"^[a-z0-9_]{2,40}$")
+    role_id: UUID | None = None
+    store_ids: list[UUID] | None = Field(default=None, max_length=100)
+    default_store_id: UUID | None = None
     _email = field_validator("email")(Registration.clean_email.__func__)
     _name = field_validator("display_name")(Registration.clean_name.__func__)
+
+    @field_validator("role")
+    @classmethod
+    def not_owner(cls, value):
+        return reject_owner_role(value)
+
+
+def reject_owner_role(value: str | None) -> str | None:
+    if value == "owner":
+        raise ValueError("A workspace has only one owner")
+    return value

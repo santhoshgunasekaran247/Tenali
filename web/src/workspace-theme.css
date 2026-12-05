@@ -195,6 +195,8 @@
 .storefront-design-section-actions .ops-link-btn { display: inline-flex; align-items: center; gap: 3px; padding: 5px; font-size: 10px; }
 .storefront-design-add-section { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .storefront-design-add-section button { display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; border: 1px solid #cad7e5; border-radius: 5px; color: #325f8b; background: #fff; font: inherit; font-size: 10px; cursor: pointer; }
+.storefront-design-add-label { display: grid; gap: 4px; margin-top: 10px; }
+.storefront-design-hint { margin-top: 10px; color: #66809d; font-size: 11px; }
 .storefront-design-preview { min-width: 0; border: 1px solid #dce7f3; border-radius: 8px; background: #e8eef5; box-shadow: 0 4px 18px #17385f0a; overflow: hidden; }
 .storefront-preview-toolbar { min-height: 56px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 14px; background: #fff; border-bottom: 1px solid #dce7f3; }
 .storefront-preview-toolbar > div:first-child { display: grid; gap: 1px; }
@@ -229,4 +231,45 @@
   .storefront-preview-toolbar { flex-wrap: wrap; }
   .storefront-preview-controls { flex-wrap: wrap; }
   .storefront-preview-canvas { height: 66dvh; min-height: 500px; }
+}
+
+/* UX review fixes (Dec 2026): overflow, phone layout, readability. */
+.portal-content :is(.ops-page > *, .ops-grid > *, .ops-card, .ops-form, .ops-form label) { min-width: 0; }
+.portal-content :is(input, select, textarea) { max-width: 100%; min-width: 0; }
+.portal-content :is(.ops-card-head, .ops-list-tools) { flex-wrap: wrap; }
+.portal-content :is(.ops-hero, .acct-help) { overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .portal-content .ops-table:not(.ops-table-wrap > .ops-table):not(.acct-statement .ops-table) { display: block; overflow-x: auto; max-width: 100%; min-width: 0; }
+}
+.portal-content .ops-hero .eyebrow, .portal-content .ops-hero .dashboard-eyebrow { font-size: 11px; color: #526b87; }
+.portal-content .portal-group-head span { font-size: 12px; letter-spacing: .04em; color: #526b87; }
+.portal-content .portal-tile span { font-size: 11px; color: #526b87; }
+.portal-content input:is([type="date"], [type="month"]) { font-family: inherit; }
+.portal-content .company-setup-heading { background: #fff; color: #172d4a; border-bottom: 1px solid #dce7f3; padding: 32px clamp(24px, 4vw, 48px) 20px; }
+.portal-content .company-setup-heading h1 { color: #172d4a; font-family: "Cormorant Garamond", Georgia, serif; font-size: clamp(30px, 3vw, 40px); font-weight: 600; line-height: 1.12; }
+.portal-content .company-setup-heading > .ops-inline-link, .portal-content .company-setup-heading a { color: #325f8b; }
+.portal-content .company-setup-heading .setup-wizard-intro { color: #526b87; }
+.table-pagination button { min-height: 36px; padding: 6px 14px; border: 1px solid #c9d6e4; border-radius: 6px; background: #fff; color: #193d67; font: inherit; font-size: 13px; cursor: pointer; }
+.table-pagination button:disabled { opacity: .45; cursor: not-allowed; }
+@media (pointer: coarse) { .table-pagination button, .table-pagination select { min-height: 44px; } }
+.dashboard-follow-up-card strong { font-size: clamp(16px, 4.6vw, 20px); overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.dashboard-totals a { color: #233248; }
+.dashboard-totals a span { color: #325f8b; font-weight: 600; }
+.dashboard-totals a:hover span { text-decoration: underline; }
+.policy-links a { font-size: 13px; padding: 6px 0; }
+@media (hover: none) { .tenali-launcher:hover img { transform: none; } .tenali-launcher:hover span { visibility: hidden; opacity: 0; } }
+@media (max-width: 600px) {
+  .tenali-launcher { width: 52px; height: 52px; }
+  .portal-group-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .portal-workflow-disclosure > summary { position: relative; padding-right: 28px; }
+  .portal-workflow-disclosure > summary::after { position: absolute; right: 0; top: 0; }
+  .portal-content .portal-groups { padding: 8px 0; }
+  .portal-content .portal-group-card { padding: 16px; }
+  .inventory-tabs { flex-wrap: nowrap; overflow-x: auto; gap: 16px; scrollbar-width: none; }
+  .inventory-tabs button { white-space: nowrap; min-height: 44px; }
+}
+@media (max-width: 520px) {
+  .portal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .portal-tile { min-height: 56px; align-content: center; padding: 12px; }
+  .portal-tile:not(.coming) span { display: none; }
 }

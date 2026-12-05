@@ -83,3 +83,10 @@ def assert_period_open(
             f"Period {lock_row['period_start']} to {lock_row['period_end']} is closed."
         ),
     )
+
+
+def lock_period_for_write(db: Session, company_id: str, action: str) -> None:
+    if db.execute(text("show transaction_isolation")).scalar_one() != "read committed":
+        raise HTTPException(422, f"{action} requires READ COMMITTED isolation")
+    from app.services.general_ledger import lock_ledger_period
+    lock_ledger_period(db, company_id)

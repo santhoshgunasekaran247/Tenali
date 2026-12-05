@@ -36,7 +36,7 @@ def business_lookup(db, identity: dict, key: str, args: BusinessLookupArguments)
     if key == "accounts":
         result = AccountsService(db).account_tally(company, as_of=args.as_of.isoformat() if args.as_of else None,
                                                    search=args.query, limit=limit)
-        note = f"Balances as of {result['as_of']}; all posted inflows/outflows including reversals. No company-wide total is supplied."
+        note = f"Balances as of {result['as_of']}; pending refund placeholders are excluded until settlement. No company-wide total is supplied."
     elif key in {"transactions", "business_payments"}:
         result = AccountsService(db).list_transactions(
             company, search=args.query, limit=limit,
@@ -45,7 +45,8 @@ def business_lookup(db, identity: dict, key: str, args: BusinessLookupArguments)
         note = ("Original standalone outflows by transaction date; is_reversed marks reversed originals. "
                 "Reversal entries are in transactions; these rows are not current-payment totals."
                 if key == "business_payments" else
-                "Posted ledger entries by transaction date, including reversals. A reversed original is not an additional current payment.")
+                "Payment-account transactions by transaction date, including reversals; not a double-entry general ledger. "
+                "A pending refund placeholder has no cash movement. A reversed original is not an additional current payment.")
     elif key == "invoices":
         result = BillingService(db).list_invoices(company, collection_status=status, store_id=store,
             cancelled_only=args.status == "CANCELLED", summary_only=True, search=args.query, limit=limit,
