@@ -4144,7 +4144,7 @@ html[data-corners="square"] *:not(.shopper-avatar, .checkout-step-number, .dashb
 .purchase-advanced summary { cursor: pointer; color: var(--site-muted); font-size: 13px; }
 .purchase-advanced[open] { display: grid; gap: 8px; }
 .purchase-gst-split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.purchase-submit-error { margin: 0; padding: 10px 12px; border-radius: 8px; background: #fdecea; }
+.purchase-submit-error { margin: 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, #b42318 7%, var(--site-surface)); }
 .purchase-list-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 14px; }
 .purchase-list-filters > .ops-list-tools { margin: 0; }
 .purchase-list-filters label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--site-muted); }
@@ -4161,7 +4161,6 @@ html[data-corners="square"] *:not(.shopper-avatar, .checkout-step-number, .dashb
 }
 
 .portal-nav-section { display: block; padding: 10px 12px 4px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--site-muted); }
-.portal-sidebar .portal-nav-section { color: #9fb7d3; }
 .portal-sidebar-compact .portal-nav-section { display: none; }
 
 /* Notifications bell, support tickets and platform roles (Operations Portal + Platform console only) */
@@ -4222,7 +4221,8 @@ html[data-corners="square"] *:not(.shopper-avatar, .checkout-step-number, .dashb
 .query-compose { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid var(--site-border); padding-top: 12px; }
 .query-compose textarea { flex: 1; resize: vertical; min-height: 44px; font: inherit; padding: 8px 10px; border: 1px solid var(--site-border); border-radius: 10px; }
 .query-closed { border-top: 1px solid var(--site-border); padding-top: 12px; }
+.query-auto-close { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--site-tint); }
 .support-matrix td:nth-child(n+3), .support-matrix th:nth-child(n+3) { text-align: center; }
-.platform-reset-form { flex-basis: 100%; display: grid; gap: 10px; padding: 14px; border: 1px solid #fecaca; border-radius: 10px; background: #fff7f7; }
+.platform-reset-form { flex-basis: 100%; display: grid; gap: 10px; padding: 14px; border: 1px solid #b42318; border-radius: 10px; background: color-mix(in srgb, #b42318 5%, var(--site-surface)); }
 .platform-reset-form fieldset { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; }
 @media (max-width: 860px) { .support-layout { grid-template-columns: 1fr; } }

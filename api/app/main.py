@@ -1,7 +1,10 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
+import asyncio
 import logging
 import os
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -24,9 +27,36 @@ from uuid import UUID
 from app.services.object_storage import PUBLIC_BUCKET, image_storage
 
 
+async def query_auto_close_loop():
+    from app.services.platform_support import close_stale_queries
+    while True:
+        try:
+            def sweep():
+                with SessionLocal() as db:
+                    return close_stale_queries(db)
+            await run_in_threadpool(sweep)
+        except Exception:
+            logging.getLogger("tenali.support").exception("Automatic query closing failed")
+        await asyncio.sleep(3600)
+
+
+@asynccontextmanager
+async def app_lifespan(app):
+    task = asyncio.create_task(query_auto_close_loop())
+    try:
+        async with domain_lifespan(app):
+            yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
-        lifespan=domain_lifespan,
+        lifespan=app_lifespan,
         title=settings.app_title,
         version=settings.app_version,
         description=settings.app_description,

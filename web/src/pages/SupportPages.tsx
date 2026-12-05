@@ -15,7 +15,7 @@ export function SupportQueriesPage() {
   const { user } = useAuth();
   if (user && !administrator(user.role)) return <Navigate to="/portal/notifications" replace />;
   return <main className="ops-page masters-page"><header className="masters-heading"><PortalHomeLink /><h1>Queries</h1></header>
-    <p className="social-caption">Chat with the Tenali team. Announcements from the team also appear here so you can reply. Once a query is closed nobody can add to it; raise a new query instead. Only your workspace's owners and admins can see these conversations.</p>
+    <p className="social-caption">Chat with the Tenali team. Announcements from the team also appear here so you can reply. Once a query is closed nobody can add to it; raise a new query instead. If the Tenali team replies and nobody from your workspace answers within 2 days, the query closes automatically. Only your workspace's owners and admins can see these conversations.</p>
     <section className="ops-grid ops-grid-single"><QueriesPanel scope="tenant" /></section></main>;
 }
 

@@ -18,7 +18,7 @@ type Section = "clients" | "ai" | "authentication" | "policies" | "queries" | "t
 const SECTIONS: Record<Section, { path: string; title: string; text: string; permission: string }> = {
   clients: { path: "/platform", title: "Client administration", text: "Manage client workspaces and their availability.", permission: "workspaces.view" },
   approvals: { path: "/platform/approvals", title: "Approvals", text: "Two-person approval for starting a workspace from scratch or deleting it.", permission: "workspaces.view" },
-  queries: { path: "/platform/queries", title: "Queries", text: "Questions from workspace owners and admins. Reply in the chat; close a query when it is answered.", permission: "queries.view" },
+  queries: { path: "/platform/queries", title: "Queries", text: "Questions from workspace owners and admins. Reply in the chat; close a query when it is answered. A query closes automatically if the workspace does not answer your reply within 2 days.", permission: "queries.view" },
   tickets: { path: "/platform/tickets", title: "Tickets", text: "Tickets the Tenali team raises for a workspace, with comments and status.", permission: "tickets.view" },
   notifications: { path: "/platform/notifications", title: "Notifications", text: "Platform alerts and notifications sent to workspaces.", permission: "notifications.view" },
   ai: { path: "/platform/ai", title: "Tenali AI", text: "Configure AI availability and limits for every workspace.", permission: "ai.view" },

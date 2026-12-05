@@ -23,6 +23,7 @@ export type Query = {
   id: string; query_number: number; company_id: string; company_name: string; tenant_slug: string; origin: "tenant" | "announcement";
   subject: string; status: "open" | "closed"; created_by_name: string; started_by_platform: boolean; closed_by_name: string | null;
   closed_at: string | null; created_at: string; updated_at: string; message_count: number; last_from: "tenant" | "platform" | null;
+  auto_close_at: string | null;
   messages?: Array<{ id: string; author_kind: "tenant" | "platform" | "system"; author_name: string; body: string; created_at: string }>;
 };
 export const STATUS_LABELS: Record<TicketStatus, string> = { open: "Open", in_progress: "In progress", resolved: "Resolved", closed: "Closed" };
@@ -267,7 +268,7 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
       <h3>New query for the Tenali team</h3>
       <label>Subject<input required maxLength={200} value={draft.subject} onChange={event => setDraft({ ...draft, subject: event.target.value })} /></label>
       <label>Message<textarea required maxLength={5000} rows={4} value={draft.body} onChange={event => setDraft({ ...draft, body: event.target.value })} /></label>
-      <p className="social-caption">The Tenali team is notified and replies here. You are notified under the bell when they reply.</p>
+      <p className="social-caption">The Tenali team is notified and replies here. You are notified under the bell when they reply. If you do not answer a reply within 2 days, the query closes automatically.</p>
       <div className="shop-actions"><button className="btn" disabled={busy}><Send size={15} />Send</button><button type="button" className="btn light" onClick={() => setRaising(false)}>Cancel</button></div>
     </form> : null}
     <div className="support-layout">
@@ -288,6 +289,9 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
           {item.author_kind === "system" ? <small>{item.body} · {when(item.created_at)}</small> : <>
             <small>{item.author_kind === "platform" ? `${item.author_name} · Tenali team` : item.author_name} · {when(item.created_at)}</small>
             <p>{item.body}</p></>}</li>)}<li ref={end} aria-hidden="true" /></ol>
+        {query.auto_close_at ? <p className="social-caption query-auto-close">{scope === "tenant"
+          ? `Reply by ${when(query.auto_close_at)} or this query closes automatically.`
+          : `Closes automatically on ${when(query.auto_close_at)} unless the workspace replies.`}</p> : null}
         {query.status === "closed" ? <p className="social-caption query-closed">This query is closed{query.closed_by_name ? ` by ${query.closed_by_name}` : ""}. {scope === "tenant" ? "Raise a new query if you still need help." : "The workspace can raise a new query."}</p>
           : canReply ? <form className="query-compose" onSubmit={send}>
             <textarea aria-label="Message" maxLength={5000} rows={2} placeholder="Type a message" value={message} onChange={event => setMessage(event.target.value)}

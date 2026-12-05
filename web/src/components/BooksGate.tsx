@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import type { BooksStatus } from "../types";
+import { PortalHomeLink } from "./PortalHomeLink";
 
 /** Sales and purchases wait until the books are open, unless the company was already trading before this rule. */
 export function BooksGate({ action, children }: { action: string; children: ReactNode }) {
@@ -9,7 +10,8 @@ export function BooksGate({ action, children }: { action: string; children: Reac
   useEffect(() => { api.booksStatus().then(setBooks).catch(() => setBooks(null)); }, []);
   if (books === undefined) return <main className="ops-page"><p className="ops-copy-note">Loading…</p></main>;
   if (!books || !books.available || books.books_on || books.trading) return <>{children}</>;
-  return <main className="ops-page">
+  return <main className="ops-page masters-page">
+    <header className="masters-heading"><PortalHomeLink /></header>
     <section className="ops-panel books-gate" role="alert">
       <h1>Finish first-day setup first</h1>
       <p className="ops-copy-note">Before the first {action}, tell Tenali what the business already has (cash, bank, stock, dues and

@@ -136,15 +136,47 @@ def platform_mark_read(db: Session, identity: dict, notification_id=None) -> dic
 
 # ---------------------------------------------------------------------------------------------------------- queries
 
-QUERY_COLUMNS = """q.id,q.query_number,q.company_id,c.company_name,c.tenant_slug,q.origin,q.subject,q.status,q.created_by_name,
+# An open query closes itself when the Tenali team spoke last and the workspace stays silent this long.
+QUERY_IDLE_DAYS = 2
+AUTO_CLOSER = "Tenali (automatic)"
+QUERY_COLUMNS = f"""q.id,q.query_number,q.company_id,c.company_name,c.tenant_slug,q.origin,q.subject,q.status,q.created_by_name,
     (q.created_by_admin_id is not null) as started_by_platform,q.closed_by_name,q.closed_at,q.created_at,q.updated_at,
     (select count(*) from support_query_messages m where m.query_id=q.id and m.author_kind<>'system') as message_count,
     (select m.author_kind from support_query_messages m where m.query_id=q.id and m.author_kind<>'system'
-        order by m.created_at desc,m.id desc limit 1) as last_from"""
+        order by m.created_at desc,m.id desc limit 1) as last_from,
+    case when q.status='open' and (select m.author_kind from support_query_messages m where m.query_id=q.id and m.author_kind<>'system'
+        order by m.created_at desc,m.id desc limit 1)='platform'
+      then (select max(m.created_at) from support_query_messages m where m.query_id=q.id and m.author_kind<>'system')
+        + interval '{QUERY_IDLE_DAYS} days' end as auto_close_at"""
 
 
 def query_label(query: dict) -> str:
     return f"Q-{query['query_number']}"
+
+
+
+def close_stale_queries(db: Session) -> int:
+    """Close open queries where the Tenali team spoke last and the workspace has not answered for two days.
+
+    Runs whenever queries or notifications are read and from a periodic loop, so it works even after the API slept.
+    ``skip locked`` keeps concurrent workers from closing the same query twice."""
+    closed = db.execute(text(f"""with stale as (
+            select q.id from support_queries q
+            cross join lateral (select m.author_kind,m.created_at from support_query_messages m
+                where m.query_id=q.id and m.author_kind<>'system' order by m.created_at desc,m.id desc limit 1) last
+            where q.status='open' and last.author_kind='platform' and last.created_at < now()-interval '{QUERY_IDLE_DAYS} days'
+            for update of q skip locked)
+        update support_queries q set status='closed',closed_by_name=:name,closed_at=now(),updated_at=now()
+        from stale where q.id=stale.id returning q.id,q.query_number,q.company_id,q.subject"""), {"name": AUTO_CLOSER}).mappings().all()
+    for query in closed:
+        _message(db, query, "system", f"Closed automatically: no reply from the workspace for {QUERY_IDLE_DAYS} days after the "
+                 "Tenali team's last message. Raise a new query if you still need help.", AUTO_CLOSER)
+        for audience in ("tenant_admins", "platform"):
+            notify(db, audience=audience, company_id=str(query["company_id"]), kind="query", query_id=str(query["id"]),
+                   title=f"{query_label(query)} was closed automatically after {QUERY_IDLE_DAYS} days without a reply: {query['subject']}",
+                   name=AUTO_CLOSER)
+    db.commit()
+    return len(closed)
 
 
 def list_queries(db: Session, company_id=None, status: str | None = None) -> list[dict]:
