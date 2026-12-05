@@ -1,7 +1,7 @@
 import { FloatingAlert } from "../components/Notifications";
 import { FormEvent, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { Bell, Building2, CheckSquare, LifeBuoy, LogOut, ShieldCheck, Users } from "lucide-react";
+import { Bell, Building2, CheckSquare, LifeBuoy, LogOut, MessagesSquare, ShieldCheck, Users } from "lucide-react";
 import { accountRequest } from "../features/shop";
 import { tenantBase, tenantFetch } from "../features/tenantTransport";
 import { SocialLoginSettings } from "../components/SocialLoginSettings";
@@ -9,23 +9,24 @@ import { PolicyEditor } from "../components/PolicyEditor";
 import { TenantRedirect, useAuth } from "../features/auth";
 import { PlatformAISettings } from "../components/PlatformAISettings";
 import { PlatformWorkspaceFeatures } from "../components/PlatformWorkspaceFeatures";
-import { NotificationBell, NotificationsPanel, PlatformApprovals, PlatformBroadcast, PlatformUsers, TicketsPanel } from "../components/SupportCenter";
+import { NotificationBell, NotificationsPanel, PlatformApprovals, PlatformBroadcast, PlatformUsers, QueriesPanel, TicketsPanel } from "../components/SupportCenter";
 
 type Admin = { id: string; email: string; display_name: string; role: "owner" | "admin" | "support"; permissions: string[] };
 type Workspace = { id: string; company_name: string; tenant_slug: string; is_active: boolean };
 type ResetRequest = { workspace: Workspace; action: "start_from_scratch" | "delete_workspace"; mode: "full" | "accounting_only"; keep_parties: boolean; reason: string; confirm_slug: string };
-type Section = "clients" | "ai" | "authentication" | "policies" | "tickets" | "notifications" | "approvals" | "users";
+type Section = "clients" | "ai" | "authentication" | "policies" | "queries" | "tickets" | "notifications" | "approvals" | "users";
 const SECTIONS: Record<Section, { path: string; title: string; text: string; permission: string }> = {
   clients: { path: "/platform", title: "Client administration", text: "Manage client workspaces and their availability.", permission: "workspaces.view" },
   approvals: { path: "/platform/approvals", title: "Approvals", text: "Two-person approval for starting a workspace from scratch or deleting it.", permission: "workspaces.view" },
-  tickets: { path: "/platform/tickets", title: "Tickets & queries", text: "Workspace queries and platform tickets, handled as threads.", permission: "tickets.view" },
+  queries: { path: "/platform/queries", title: "Queries", text: "Questions from workspace owners and admins. Reply in the chat; close a query when it is answered.", permission: "queries.view" },
+  tickets: { path: "/platform/tickets", title: "Tickets", text: "Tickets the Tenali team raises for a workspace, with comments and status.", permission: "tickets.view" },
   notifications: { path: "/platform/notifications", title: "Notifications", text: "Platform alerts and notifications sent to workspaces.", permission: "notifications.view" },
   ai: { path: "/platform/ai", title: "Tenali AI", text: "Configure AI availability and limits for every workspace.", permission: "ai.view" },
   authentication: { path: "/platform/authentication", title: "Authentication", text: "One secure sign-in configuration for every workspace and storefront.", permission: "authentication.view" },
   policies: { path: "/platform/policies", title: "Public policies", text: "Review and publish Tenali platform policies.", permission: "policies.view" },
   users: { path: "/platform/users", title: "Platform users", text: "Platform owner, admin and support accounts and what each role can do.", permission: "users.view" },
 };
-const ICONS: Record<Section, typeof Building2> = { clients: Building2, approvals: CheckSquare, tickets: LifeBuoy, notifications: Bell, ai: ShieldCheck, authentication: ShieldCheck, policies: ShieldCheck, users: Users };
+const ICONS: Record<Section, typeof Building2> = { clients: Building2, approvals: CheckSquare, queries: MessagesSquare, tickets: LifeBuoy, notifications: Bell, ai: ShieldCheck, authentication: ShieldCheck, policies: ShieldCheck, users: Users };
 
 export function PlatformAdminPage() {
   const auth = useAuth();
@@ -103,6 +104,7 @@ export function PlatformAdminPage() {
         }}><LogOut size={15}/>Sign out</button></div></aside>
         <div className="platform-section">{!can(current.permission) ? <section className="settings-card" role="alert"><h2>Not available for your role</h2><p>Ask the platform owner if you need access to {current.title}.</p></section>
         : section === "ai" ? <PlatformAISettings key={admin.id} /> : section === "policies" ? <PolicyEditor key={admin.id} scope="platform" /> : section === "authentication" ? <SocialLoginSettings key={admin.id} />
+        : section === "queries" ? <QueriesPanel key={admin.id} scope="platform" permissions={admin.permissions} />
         : section === "tickets" ? <TicketsPanel key={admin.id} scope="platform" permissions={admin.permissions} workspaces={workspaces} />
         : section === "notifications" ? <>{can("notifications.broadcast") ? <PlatformBroadcast workspaces={workspaces} /> : null}<NotificationsPanel key={admin.id} scope="platform" canPost={false} /></>
         : section === "approvals" ? <PlatformApprovals key={admin.id} adminId={admin.id} permissions={admin.permissions} />

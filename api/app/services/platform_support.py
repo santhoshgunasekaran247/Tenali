@@ -1,8 +1,12 @@
-"""Platform roles, two-admin approvals, support tickets (tenant queries, platform tickets, announcements) and
-in-app notifications for the Operations Portal and the Platform console.
+"""Platform roles, two-admin approvals, workspace queries, platform tickets and in-app notifications for the
+Operations Portal and the Platform console.
+
+* Queries are chats raised by workspace owners/admins (or started by a platform announcement). The Tenali team replies;
+  either side can close a query, after which nobody can post and the workspace raises a new query instead.
+* Tickets are raised only by the platform team, about one workspace. Its owners/admins can read and comment on them.
 
 Visibility rules:
-* Tenants only ever see rows with their own ``company_id``; ticket threads are per workspace.
+* Tenants only ever see rows with their own ``company_id``; query and ticket threads are per workspace.
 * ``tenant_all`` notifications reach every member of the workspace; ``tenant_admins`` only owners and admins.
 * ``platform`` notifications reach every platform user (owner, admin and support).
 """
@@ -21,8 +25,10 @@ PERMISSION_CATALOG = {
     "ai": {"label": "Tenali AI", "functions": {"view": "See AI settings and usage", "manage": "Change AI settings and limits"}},
     "authentication": {"label": "Authentication", "functions": {"view": "See sign-in settings", "manage": "Change sign-in settings"}},
     "policies": {"label": "Public policies", "functions": {"view": "See policies", "manage": "Edit and publish policies"}},
-    "tickets": {"label": "Tickets & queries", "functions": {
-        "view": "See all tickets and queries", "reply": "Reply and change status", "create": "Raise tickets for a workspace",
+    "queries": {"label": "Workspace queries", "functions": {
+        "view": "See all workspace queries", "reply": "Reply to queries", "close": "Close queries"}},
+    "tickets": {"label": "Tickets", "functions": {
+        "view": "See all tickets", "reply": "Comment and change status", "create": "Raise tickets for a workspace",
         "manage": "Assign tickets to a group"}},
     "notifications": {"label": "Notifications", "functions": {
         "view": "See platform notifications", "broadcast": "Send notifications to workspaces"}},
@@ -59,11 +65,11 @@ def check_legacy_path(identity: dict, path: str, method: str) -> None:
 # ---------------------------------------------------------------------------------------------------- notifications
 
 def notify(db: Session, *, audience: str, title: str, body: str = "", company_id=None, kind: str = "message",
-           ticket_id=None, user_id=None, admin_id=None, name: str = "") -> None:
-    db.execute(text("""insert into notifications(company_id,audience,kind,title,body,ticket_id,created_by_user_id,
-        created_by_admin_id,created_by_name) values(:company,:audience,:kind,:title,:body,:ticket,:user,:admin,:name)"""),
+           ticket_id=None, query_id=None, user_id=None, admin_id=None, name: str = "") -> None:
+    db.execute(text("""insert into notifications(company_id,audience,kind,title,body,ticket_id,query_id,created_by_user_id,
+        created_by_admin_id,created_by_name) values(:company,:audience,:kind,:title,:body,:ticket,:query,:user,:admin,:name)"""),
         {"company": company_id, "audience": audience, "kind": kind, "title": title[:200], "body": body[:5000],
-         "ticket": ticket_id, "user": user_id, "admin": admin_id, "name": name[:150]})
+         "ticket": ticket_id, "query": query_id, "user": user_id, "admin": admin_id, "name": name[:150]})
 
 
 def _tenant_filter(identity: dict) -> str:
@@ -75,9 +81,9 @@ def tenant_notifications(db: Session, identity: dict, unread_only: bool = False)
     params = {"company": str(identity["company_id"]), "reader": str(identity["user_id"])}
     where = _tenant_filter(identity)
     read = "exists(select 1 from notification_reads r where r.notification_id=n.id and r.reader_kind='tenant' and r.reader_id=:reader)"
-    items = db.execute(text(f"""select n.id,n.kind,n.title,n.body,n.ticket_id,t.ticket_number,n.created_by_name,n.created_at,
-        (n.created_by_user_id is not null) as posted_by_workspace,{read} as is_read
-        from notifications n left join support_tickets t on t.id=n.ticket_id
+    items = db.execute(text(f"""select n.id,n.kind,n.title,n.body,n.ticket_id,t.ticket_number,n.query_id,q.query_number,
+        n.created_by_name,n.created_at,(n.created_by_user_id is not null) as posted_by_workspace,{read} as is_read
+        from notifications n left join support_tickets t on t.id=n.ticket_id left join support_queries q on q.id=n.query_id
         where {where} {'and not ' + read if unread_only else ''} order by n.created_at desc limit 100"""), params).mappings().all()
     unread = db.execute(text(f"select count(*) from notifications n where {where} and not {read}"), params).scalar_one()
     return {"items": [dict(row) for row in items], "unread": unread}
@@ -111,9 +117,10 @@ def tenant_delete(db: Session, identity: dict, notification_id) -> dict:
 def platform_notifications(db: Session, identity: dict, unread_only: bool = False) -> dict:
     params = {"reader": str(identity["id"])}
     read = "exists(select 1 from notification_reads r where r.notification_id=n.id and r.reader_kind='platform' and r.reader_id=:reader)"
-    items = db.execute(text(f"""select n.id,n.kind,n.title,n.body,n.ticket_id,t.ticket_number,n.company_id,c.company_name,
-        n.created_by_name,n.created_at,{read} as is_read from notifications n
-        left join support_tickets t on t.id=n.ticket_id left join companies c on c.id=n.company_id
+    items = db.execute(text(f"""select n.id,n.kind,n.title,n.body,n.ticket_id,t.ticket_number,n.query_id,q.query_number,
+        n.company_id,c.company_name,n.created_by_name,n.created_at,{read} as is_read from notifications n
+        left join support_tickets t on t.id=n.ticket_id left join support_queries q on q.id=n.query_id
+        left join companies c on c.id=n.company_id
         where n.audience='platform' {'and not ' + read if unread_only else ''} order by n.created_at desc limit 100"""), params).mappings().all()
     unread = db.execute(text(f"select count(*) from notifications n where n.audience='platform' and not {read}"), params).scalar_one()
     return {"items": [dict(row) for row in items], "unread": unread}
@@ -127,10 +134,122 @@ def platform_mark_read(db: Session, identity: dict, notification_id=None) -> dic
     return platform_notifications(db, identity)
 
 
+# ---------------------------------------------------------------------------------------------------------- queries
+
+QUERY_COLUMNS = """q.id,q.query_number,q.company_id,c.company_name,c.tenant_slug,q.origin,q.subject,q.status,q.created_by_name,
+    (q.created_by_admin_id is not null) as started_by_platform,q.closed_by_name,q.closed_at,q.created_at,q.updated_at,
+    (select count(*) from support_query_messages m where m.query_id=q.id and m.author_kind<>'system') as message_count,
+    (select m.author_kind from support_query_messages m where m.query_id=q.id and m.author_kind<>'system'
+        order by m.created_at desc,m.id desc limit 1) as last_from"""
+
+
+def query_label(query: dict) -> str:
+    return f"Q-{query['query_number']}"
+
+
+def list_queries(db: Session, company_id=None, status: str | None = None) -> list[dict]:
+    clauses, params = [], {}
+    if company_id:
+        clauses.append("q.company_id=:company"); params["company"] = str(company_id)
+    if status:
+        clauses.append("q.status=:status"); params["status"] = status
+    where = ("where " + " and ".join(clauses)) if clauses else ""
+    return [dict(row) for row in db.execute(text(f"""select {QUERY_COLUMNS} from support_queries q
+        join companies c on c.id=q.company_id {where} order by (q.status='open') desc,q.updated_at desc limit 200"""), params).mappings()]
+
+
+def get_query(db: Session, query_id, company_id=None) -> dict:
+    row = db.execute(text(f"""select {QUERY_COLUMNS} from support_queries q join companies c on c.id=q.company_id
+        where q.id=:id {'and q.company_id=:company' if company_id else ''}"""),
+        {"id": str(query_id), "company": str(company_id) if company_id else None}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Query not found")
+    query = dict(row)
+    query["messages"] = [dict(item) for item in db.execute(text("""select id,author_kind,author_name,body,created_at
+        from support_query_messages where query_id=:id order by created_at,id"""), {"id": str(query_id)}).mappings()]
+    return query
+
+
+def _message(db, query: dict, kind: str, body: str, name: str, user_id=None, admin_id=None) -> None:
+    db.execute(text("""insert into support_query_messages(query_id,company_id,author_kind,author_user_id,author_admin_id,author_name,body)
+        values(:query,:company,:kind,:user,:admin,:name,:body)"""),
+        {"query": str(query["id"]), "company": str(query["company_id"]), "kind": kind, "user": user_id, "admin": admin_id,
+         "name": name[:150], "body": body})
+    db.execute(text("update support_queries set updated_at=now() where id=:id"), {"id": str(query["id"])})
+
+
+def _create_query(db, *, company_id, origin, subject, body, name, user_id=None, admin_id=None) -> dict:
+    query = dict(db.execute(text("""insert into support_queries(company_id,origin,subject,created_by_user_id,created_by_admin_id,
+        created_by_name) values(:company,:origin,:subject,:user,:admin,:name) returning id,query_number,company_id"""),
+        {"company": str(company_id), "origin": origin, "subject": subject, "user": user_id, "admin": admin_id,
+         "name": name[:150]}).mappings().one())
+    _message(db, query, "platform" if admin_id else "tenant", body, name, user_id, admin_id)
+    return query
+
+
+def _require_open(query: dict) -> None:
+    if query["status"] == "closed":
+        raise HTTPException(409, f"{query_label(query)} is closed. Raise a new query if you still need help.")
+
+
+def _tenant_name(identity: dict) -> str:
+    return identity.get("display_name") or identity.get("email") or ""
+
+
+def tenant_raise_query(db: Session, identity: dict, subject: str, body: str) -> dict:
+    name = _tenant_name(identity)
+    query = _create_query(db, company_id=identity["company_id"], origin="tenant", subject=subject, body=body, name=name,
+                          user_id=str(identity["user_id"]))
+    notify(db, audience="platform", company_id=str(identity["company_id"]), kind="query", query_id=str(query["id"]),
+           title=f"New query {query_label(query)} from {identity.get('company_name') or 'a workspace'}: {subject}", body=body,
+           user_id=str(identity["user_id"]), name=name)
+    db.commit()
+    return get_query(db, query["id"], identity["company_id"])
+
+
+def tenant_query_message(db: Session, identity: dict, query_id, body: str) -> dict:
+    query = get_query(db, query_id, identity["company_id"])
+    _require_open(query)
+    name = _tenant_name(identity)
+    _message(db, query, "tenant", body, name, user_id=str(identity["user_id"]))
+    notify(db, audience="platform", company_id=str(query["company_id"]), kind="query", query_id=str(query_id),
+           title=f"{query['company_name']} wrote on {query_label(query)}: {query['subject']}", body=body,
+           user_id=str(identity["user_id"]), name=name)
+    db.commit()
+    return get_query(db, query_id, identity["company_id"])
+
+
+def platform_query_message(db: Session, identity: dict, query_id, body: str) -> dict:
+    query = get_query(db, query_id)
+    _require_open(query)
+    _message(db, query, "platform", body, identity["display_name"], admin_id=str(identity["id"]))
+    notify(db, audience="tenant_admins", company_id=str(query["company_id"]), kind="query", query_id=str(query_id),
+           title=f"Tenali team replied on {query_label(query)}: {query['subject']}", body=body,
+           admin_id=str(identity["id"]), name="Tenali team")
+    db.commit()
+    return get_query(db, query_id)
+
+
+def close_query(db: Session, query_id, *, name: str, company_id=None, user_id=None, admin_id=None) -> dict:
+    """Close a query for good. ``company_id``/``user_id`` mean a workspace admin closed it; ``admin_id`` the Tenali team."""
+    query = get_query(db, query_id, company_id)
+    _require_open(query)
+    db.execute(text("update support_queries set status='closed',closed_by_name=:name,closed_at=now(),updated_at=now() where id=:id"),
+               {"name": name[:150], "id": str(query_id)})
+    by_platform = admin_id is not None
+    _message(db, query, "system", f"{'Tenali team' if by_platform else name} closed this query. No more messages can be added.", name)
+    other_side = dict(audience="tenant_admins", name="Tenali team") if by_platform else dict(audience="platform", name=name)
+    notify(db, company_id=str(query["company_id"]), kind="query", query_id=str(query_id), user_id=user_id, admin_id=admin_id,
+           title=f"{query_label(query)} was closed by {'the Tenali team' if by_platform else query['company_name']}: {query['subject']}",
+           **other_side)
+    db.commit()
+    return get_query(db, query_id, company_id)
+
+
 # ---------------------------------------------------------------------------------------------------------- tickets
 
-TICKET_COLUMNS = """t.id,t.ticket_number,t.company_id,c.company_name,c.tenant_slug,t.origin,t.subject,t.status,t.assigned_group,
-    t.created_by_name,(t.created_by_admin_id is not null) as raised_by_platform,t.created_at,t.updated_at,
+TICKET_COLUMNS = """t.id,t.ticket_number,t.company_id,c.company_name,c.tenant_slug,t.subject,t.status,t.assigned_group,
+    t.created_by_name,t.created_at,t.updated_at,
     (select count(*) from support_ticket_comments m where m.ticket_id=t.id) as comment_count"""
 
 
@@ -171,44 +290,15 @@ def _comment(db, ticket: dict, kind: str, body: str, name: str, user_id=None, ad
     db.execute(text("update support_tickets set updated_at=now() where id=:id"), {"id": str(ticket["id"])})
 
 
-def _create(db, *, company_id, origin, subject, body, group, name, user_id=None, admin_id=None) -> dict:
-    row = db.execute(text("""insert into support_tickets(company_id,origin,subject,assigned_group,created_by_user_id,
-        created_by_admin_id,created_by_name) values(:company,:origin,:subject,:group,:user,:admin,:name) returning id,ticket_number,company_id"""),
-        {"company": str(company_id), "origin": origin, "subject": subject, "group": group, "user": user_id, "admin": admin_id,
-         "name": name[:150]}).mappings().one()
-    ticket = dict(row)
-    _comment(db, ticket, "platform" if admin_id else "tenant", body, name, user_id, admin_id)
-    return ticket
-
-
-def tenant_raise_query(db: Session, identity: dict, subject: str, body: str) -> dict:
-    name = identity.get("display_name") or identity.get("email") or ""
-    ticket = _create(db, company_id=identity["company_id"], origin="tenant_query", subject=subject, body=body, group="support",
-                     name=name, user_id=str(identity["user_id"]))
-    notify(db, audience="platform", company_id=str(identity["company_id"]), kind="query", ticket_id=str(ticket["id"]),
-           title=f"New query {ticket_label(ticket)} from {identity.get('company_name') or 'a workspace'}: {subject}", body=body,
-           user_id=str(identity["user_id"]), name=name)
-    notify(db, audience="tenant_admins", company_id=str(identity["company_id"]), kind="query", ticket_id=str(ticket["id"]),
-           title=f"Query {ticket_label(ticket)} sent to the Tenali team: {subject}",
-           body="You will be notified here when the Tenali team replies.", user_id=str(identity["user_id"]), name=name)
-    db.commit()
-    return get_ticket(db, ticket["id"], identity["company_id"])
-
-
-def tenant_comment(db: Session, identity: dict, ticket_id, body: str, status: str | None = None) -> dict:
+def tenant_comment(db: Session, identity: dict, ticket_id, body: str) -> dict:
+    """Workspace owners/admins can add information to a ticket the Tenali team raised; status stays with the team."""
     ticket = get_ticket(db, ticket_id, identity["company_id"])
-    name = identity.get("display_name") or identity.get("email") or ""
-    if status and status != ticket["status"] and status not in {"open", "closed"}:
-        raise HTTPException(422, "Workspaces can close a ticket or reopen it")
-    if not body and not (status and status != ticket["status"]):
-        raise HTTPException(422, "Write a reply or change the status")
-    if body:
-        _comment(db, ticket, "tenant", body, name, user_id=str(identity["user_id"]))
-    if status and status != ticket["status"]:
-        _set_status(db, ticket, status, name)
+    if ticket["status"] == "closed":
+        raise HTTPException(409, f"{ticket_label(ticket)} is closed")
+    name = _tenant_name(identity)
+    _comment(db, ticket, "tenant", body, name, user_id=str(identity["user_id"]))
     notify(db, audience="platform", company_id=str(identity["company_id"]), kind="ticket", ticket_id=str(ticket["id"]),
-           title=f"{ticket['company_name']} replied on {ticket_label(ticket)}: {ticket['subject']}"
-           + (f" (now {STATUS_LABELS[status]})" if status and status != ticket["status"] else ""),
+           title=f"{ticket['company_name']} commented on {ticket_label(ticket)}: {ticket['subject']}",
            body=body, user_id=str(identity["user_id"]), name=name)
     db.commit()
     return get_ticket(db, ticket_id, identity["company_id"])
@@ -223,8 +313,12 @@ def platform_raise_ticket(db: Session, identity: dict, company_id, subject: str,
     company = db.execute(text("select id,company_name from companies where id=:id"), {"id": str(company_id)}).mappings().first()
     if not company:
         raise HTTPException(404, "Workspace not found")
-    ticket = _create(db, company_id=company_id, origin="platform_ticket", subject=subject, body=body, group=group,
-                     name=identity["display_name"], admin_id=str(identity["id"]))
+    row = db.execute(text("""insert into support_tickets(company_id,origin,subject,assigned_group,created_by_admin_id,created_by_name)
+        values(:company,'platform_ticket',:subject,:group,:admin,:name) returning id,ticket_number,company_id"""),
+        {"company": str(company_id), "subject": subject, "group": group, "admin": str(identity["id"]),
+         "name": identity["display_name"][:150]}).mappings().one()
+    ticket = dict(row)
+    _comment(db, ticket, "platform", body, identity["display_name"], admin_id=str(identity["id"]))
     notify(db, audience="tenant_admins", company_id=str(company_id), kind="ticket", ticket_id=str(ticket["id"]),
            title=f"The Tenali team raised ticket {ticket_label(ticket)}: {subject}", body=body,
            admin_id=str(identity["id"]), name="Tenali team")
@@ -242,20 +336,20 @@ def platform_update_ticket(db: Session, identity: dict, ticket_id, body: str | N
     changes = []
     if body:
         _comment(db, ticket, "platform", body, name, admin_id=str(identity["id"]))
-        changes.append("replied")
+        changes.append("commented")
     if status and status != ticket["status"]:
         _set_status(db, ticket, status, name)
         changes.append(f"status is now {STATUS_LABELS[status]}")
-    if change_group and group != ticket["assigned_group"]:
+    if change_group:
         require(identity, "tickets.manage")
+    if change_group and group != ticket["assigned_group"]:
         db.execute(text("update support_tickets set assigned_group=:group,updated_at=now() where id=:id"), {"group": group, "id": str(ticket_id)})
         _comment(db, ticket, "system", f"{name} assigned this ticket to the {group or 'unassigned'} group.", name)
         notify(db, audience="platform", company_id=str(ticket["company_id"]), kind="ticket", ticket_id=str(ticket_id),
                title=f"{ticket_label(ticket)} assigned to {group or 'nobody'}: {ticket['subject']}", admin_id=str(identity["id"]), name=name)
     if not changes and not change_group:
-        raise HTTPException(422, "Write a reply or change the status")
+        raise HTTPException(422, "Write a comment or change the status")
     if changes:
-        # The workspace owners and admins are the requestors/recipients of every tenant-facing ticket thread.
         notify(db, audience="tenant_admins", company_id=str(ticket["company_id"]), kind="ticket", ticket_id=str(ticket_id),
                title=f"Tenali team {' and '.join(changes)} on {ticket_label(ticket)}: {ticket['subject']}", body=body or "",
                admin_id=str(identity["id"]), name="Tenali team")
@@ -264,6 +358,7 @@ def platform_update_ticket(db: Session, identity: dict, ticket_id, body: str | N
 
 
 def broadcast(db: Session, identity: dict, company_ids: list | None, title: str, body: str) -> dict:
+    """Send an announcement to workspace owners/admins. Each workspace gets its own query so it can reply in a chat."""
     if company_ids:
         companies = db.execute(text("select id from companies where id = any(cast(:ids as uuid[]))"),
                                {"ids": [str(value) for value in company_ids]}).scalars().all()
@@ -272,9 +367,9 @@ def broadcast(db: Session, identity: dict, company_ids: list | None, title: str,
     else:
         companies = db.execute(text("select id from companies where is_active")).scalars().all()
     for company in companies:
-        ticket = _create(db, company_id=company, origin="announcement", subject=title, body=body, group=None,
-                         name=identity["display_name"], admin_id=str(identity["id"]))
-        notify(db, audience="tenant_admins", company_id=str(company), kind="announcement", ticket_id=str(ticket["id"]),
+        query = _create_query(db, company_id=company, origin="announcement", subject=title, body=body,
+                              name=identity["display_name"], admin_id=str(identity["id"]))
+        notify(db, audience="tenant_admins", company_id=str(company), kind="announcement", query_id=str(query["id"]),
                title=title, body=body, admin_id=str(identity["id"]), name="Tenali team")
     db.commit()
     return {"sent_to": len(companies)}

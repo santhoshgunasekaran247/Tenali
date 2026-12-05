@@ -27,17 +27,16 @@ class Message(Strict):
     body: str = Field("", max_length=5000)
 
 
-class Query_(Strict):
+class NewThread(Strict):
     subject: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1, max_length=5000)
 
 
-class TenantReply(Strict):
-    body: str = Field("", max_length=5000)
-    status: Literal["open", "closed"] | None = None
+class Post(Strict):
+    body: str = Field(min_length=1, max_length=5000)
 
 
-class PlatformTicket(Query_):
+class PlatformTicket(NewThread):
     company_id: UUID
     assigned_group: Group | None = "support"
 
@@ -96,6 +95,33 @@ def platform_broadcast(payload: Broadcast, identity=Depends(admin_identity), db=
     if not payload.all_workspaces and not payload.company_ids:
         raise HTTPException(422, "Choose one or more workspaces, or send to all workspaces")
     return support.broadcast(db, identity, None if payload.all_workspaces else payload.company_ids, payload.title, payload.body)
+
+
+# -------------------------------------------------------------------------------------------------- platform: queries
+
+@platform_router.get("/queries")
+def platform_queries(status: Literal["open", "closed"] | None = None, company_id: UUID | None = None,
+                     identity=Depends(admin_identity), db=Depends(identity_db)):
+    support.require(identity, "queries.view")
+    return {"items": support.list_queries(db, company_id, status)}
+
+
+@platform_router.get("/queries/{query_id}")
+def platform_query(query_id: UUID, identity=Depends(admin_identity), db=Depends(identity_db)):
+    support.require(identity, "queries.view")
+    return support.get_query(db, query_id)
+
+
+@platform_router.post("/queries/{query_id}/messages")
+def platform_query_message(query_id: UUID, payload: Post, identity=Depends(admin_identity), db=Depends(identity_db)):
+    support.require(identity, "queries.reply")
+    return support.platform_query_message(db, identity, query_id, payload.body)
+
+
+@platform_router.post("/queries/{query_id}/close")
+def platform_close_query(query_id: UUID, identity=Depends(admin_identity), db=Depends(identity_db)):
+    support.require(identity, "queries.close")
+    return support.close_query(db, query_id, name=identity["display_name"], admin_id=str(identity["id"]))
 
 
 # -------------------------------------------------------------------------------------------------- platform: tickets
@@ -236,6 +262,34 @@ def tenant_delete(notification_id: UUID, identity=Depends(administrator), db=Dep
     return support.tenant_delete(db, identity, str(notification_id))
 
 
+# ------------------------------------------------------------------------------------------------- tenant: queries
+
+@tenant_router.get("/queries")
+def tenant_queries(status: Literal["open", "closed"] | None = None, identity=Depends(administrator), db=Depends(identity_db)):
+    return {"items": support.list_queries(db, identity["company_id"], status)}
+
+
+@tenant_router.post("/queries")
+def tenant_raise_query(payload: NewThread, identity=Depends(administrator), db=Depends(identity_db)):
+    return support.tenant_raise_query(db, identity, payload.subject, payload.body)
+
+
+@tenant_router.get("/queries/{query_id}")
+def tenant_query(query_id: UUID, identity=Depends(administrator), db=Depends(identity_db)):
+    return support.get_query(db, query_id, identity["company_id"])
+
+
+@tenant_router.post("/queries/{query_id}/messages")
+def tenant_query_message(query_id: UUID, payload: Post, identity=Depends(administrator), db=Depends(identity_db)):
+    return support.tenant_query_message(db, identity, query_id, payload.body)
+
+
+@tenant_router.post("/queries/{query_id}/close")
+def tenant_close_query(query_id: UUID, identity=Depends(administrator), db=Depends(identity_db)):
+    return support.close_query(db, query_id, name=identity.get("display_name") or identity.get("email") or "",
+                               company_id=identity["company_id"], user_id=str(identity["user_id"]))
+
+
 # ------------------------------------------------------------------------------------------------- tenant: tickets
 
 @tenant_router.get("/tickets")
@@ -248,11 +302,6 @@ def tenant_ticket(ticket_id: UUID, identity=Depends(administrator), db=Depends(i
     return support.get_ticket(db, ticket_id, identity["company_id"])
 
 
-@tenant_router.post("/tickets")
-def tenant_raise(payload: Query_, identity=Depends(administrator), db=Depends(identity_db)):
-    return support.tenant_raise_query(db, identity, payload.subject, payload.body)
-
-
 @tenant_router.post("/tickets/{ticket_id}/comments")
-def tenant_reply(ticket_id: UUID, payload: TenantReply, identity=Depends(administrator), db=Depends(identity_db)):
-    return support.tenant_comment(db, identity, ticket_id, payload.body, payload.status)
+def tenant_reply(ticket_id: UUID, payload: Post, identity=Depends(administrator), db=Depends(identity_db)):
+    return support.tenant_comment(db, identity, ticket_id, payload.body)

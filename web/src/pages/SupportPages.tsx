@@ -1,6 +1,6 @@
 import { Navigate } from "react-router-dom";
 import { PortalHomeLink } from "../components/PortalHomeLink";
-import { NotificationsPanel, TicketsPanel } from "../components/SupportCenter";
+import { NotificationsPanel, QueriesPanel, TicketsPanel } from "../components/SupportCenter";
 import { useAuth } from "../features/auth";
 
 const administrator = (role?: string) => role === "owner" || role === "admin";
@@ -11,10 +11,18 @@ export function NotificationsPage() {
     <section className="ops-grid ops-grid-single"><NotificationsPanel scope="tenant" canPost={administrator(user?.role)} /></section></main>;
 }
 
+export function SupportQueriesPage() {
+  const { user } = useAuth();
+  if (user && !administrator(user.role)) return <Navigate to="/portal/notifications" replace />;
+  return <main className="ops-page masters-page"><header className="masters-heading"><PortalHomeLink /><h1>Queries</h1></header>
+    <p className="social-caption">Chat with the Tenali team. Announcements from the team also appear here so you can reply. Once a query is closed nobody can add to it; raise a new query instead. Only your workspace's owners and admins can see these conversations.</p>
+    <section className="ops-grid ops-grid-single"><QueriesPanel scope="tenant" /></section></main>;
+}
+
 export function SupportTicketsPage() {
   const { user } = useAuth();
   if (user && !administrator(user.role)) return <Navigate to="/portal/notifications" replace />;
-  return <main className="ops-page masters-page"><header className="masters-heading"><PortalHomeLink /><h1>Support &amp; Tickets</h1></header>
-    <p className="social-caption">Ask the Tenali team a question, follow tickets the Tenali team raised for your workspace and reply to announcements. Only your workspace's owners and admins can see these threads.</p>
+  return <main className="ops-page masters-page"><header className="masters-heading"><PortalHomeLink /><h1>Tickets</h1></header>
+    <p className="social-caption">Tickets the Tenali team has raised for your workspace. Add comments to help resolve them; the team updates the status. To ask the team something, use Queries.</p>
     <section className="ops-grid ops-grid-single"><TicketsPanel scope="tenant" /></section></main>;
 }

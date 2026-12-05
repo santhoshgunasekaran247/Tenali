@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Bell, CheckCheck, Send, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Lock, MessageSquarePlus, Send, Trash2 } from "lucide-react";
 import { FloatingAlert } from "./Notifications";
 import { accountRequest } from "../features/shop";
 import { tenantFetch } from "../features/tenantTransport";
@@ -9,18 +9,23 @@ import { useDismissOutside } from "../features/useDismissOutside";
 export type Scope = "tenant" | "platform";
 export type NotificationItem = {
   id: string; kind: string; title: string; body: string; ticket_id: string | null; ticket_number: number | null;
-  created_by_name: string; created_at: string; is_read: boolean; posted_by_workspace?: boolean; company_name?: string | null;
+  query_id: string | null; query_number: number | null; created_by_name: string; created_at: string; is_read: boolean; posted_by_workspace?: boolean; company_name?: string | null;
 };
 type NotificationList = { items: NotificationItem[]; unread: number };
 export type Ticket = {
-  id: string; ticket_number: number; company_id: string; company_name: string; tenant_slug: string; origin: string; subject: string;
-  status: TicketStatus; assigned_group: "support" | "admin" | null; created_by_name: string; raised_by_platform: boolean;
+  id: string; ticket_number: number; company_id: string; company_name: string; tenant_slug: string; subject: string;
+  status: TicketStatus; assigned_group: "support" | "admin" | null; created_by_name: string;
   created_at: string; updated_at: string; comment_count: number;
   comments?: Array<{ id: string; author_kind: "tenant" | "platform" | "system"; author_name: string; body: string; created_at: string }>;
 };
 type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
+export type Query = {
+  id: string; query_number: number; company_id: string; company_name: string; tenant_slug: string; origin: "tenant" | "announcement";
+  subject: string; status: "open" | "closed"; created_by_name: string; started_by_platform: boolean; closed_by_name: string | null;
+  closed_at: string | null; created_at: string; updated_at: string; message_count: number; last_from: "tenant" | "platform" | null;
+  messages?: Array<{ id: string; author_kind: "tenant" | "platform" | "system"; author_name: string; body: string; created_at: string }>;
+};
 export const STATUS_LABELS: Record<TicketStatus, string> = { open: "Open", in_progress: "In progress", resolved: "Resolved", closed: "Closed" };
-const ORIGIN_LABELS: Record<string, string> = { tenant_query: "Query", platform_ticket: "Ticket", announcement: "Announcement" };
 export const NOTIFICATIONS_CHANGED = "tenali:notifications-changed";
 
 export async function supportRequest<T>(scope: Scope, path: string, init?: RequestInit): Promise<T> {
@@ -36,6 +41,9 @@ export async function supportRequest<T>(scope: Scope, path: string, init?: Reque
 
 const when = (value: string) => new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 const ticketHref = (scope: Scope, id: string) => scope === "platform" ? `/platform/tickets?ticket=${id}` : `/portal/support?ticket=${id}`;
+const queryHref = (scope: Scope, id: string) => scope === "platform" ? `/platform/queries?query=${id}` : `/portal/queries?query=${id}`;
+const threadHref = (scope: Scope, item: NotificationItem) =>
+  item.query_id ? queryHref(scope, item.query_id) : item.ticket_id ? ticketHref(scope, item.ticket_id) : null;
 const changed = () => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
 
 /** Bell with the unread count. Used only in the Operations Portal header and the Platform console. */
@@ -56,7 +64,7 @@ export function NotificationBell({ scope }: { scope: Scope }) {
     setData(await supportRequest<NotificationList>(scope, `/notifications/${item.id}/read`, { method: "POST" }).then(() =>
       supportRequest<NotificationList>(scope, "/notifications?unread=true")).catch(() => data));
     changed();
-    navigate(item.ticket_id ? ticketHref(scope, item.ticket_id) : scope === "platform" ? "/platform/notifications" : "/portal/notifications");
+    navigate(threadHref(scope, item) ?? (scope === "platform" ? "/platform/notifications" : "/portal/notifications"));
   };
   const all = scope === "platform" ? "/platform/notifications" : "/portal/notifications";
   return <details ref={menu} className="notification-bell">
@@ -100,7 +108,7 @@ export function NotificationsPanel({ scope, canPost }: { scope: Scope; canPost: 
       <div><strong>{item.title}</strong>{item.body ? <p>{item.body}</p> : null}
         <small>{item.company_name ? `${item.company_name} · ` : ""}{item.created_by_name ? `${item.created_by_name} · ` : ""}{when(item.created_at)}</small></div>
       <div className="support-list-actions">
-        {item.ticket_id ? <Link className="btn light" to={ticketHref(scope, item.ticket_id)}>Open {item.ticket_number ? `T-${item.ticket_number}` : "thread"}</Link> : null}
+        {threadHref(scope, item) ? <Link className="btn light" to={threadHref(scope, item)!}>Open {item.query_number ? `Q-${item.query_number}` : item.ticket_number ? `T-${item.ticket_number}` : "thread"}</Link> : null}
         {!item.is_read ? <button type="button" className="btn light" disabled={busy} onClick={() => void run(supportRequest<NotificationList>(scope, `/notifications/${item.id}/read`, { method: "POST" }).then(() => supportRequest<NotificationList>(scope, "/notifications")))}>Mark read</button> : null}
         {canPost && scope === "tenant" && item.posted_by_workspace ? <button type="button" className="btn light" disabled={busy} aria-label={`Delete ${item.title}`} onClick={() => {
           if (window.confirm(`Delete the notice "${item.title}" for everyone?`)) void run(supportRequest<NotificationList>(scope, `/notifications/${item.id}`, { method: "DELETE" }));
@@ -112,7 +120,7 @@ export function NotificationsPanel({ scope, canPost }: { scope: Scope; canPost: 
 
 type Workspace = { id: string; company_name: string; tenant_slug: string };
 
-/** Ticket list and thread. Tenants see only their own workspace's tickets; the platform sees all. */
+/** Tickets are raised only by the Tenali team. Workspace owners/admins see their own workspace's tickets and can comment. */
 export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { scope: Scope; permissions?: string[]; workspaces?: Workspace[] }) {
   const [params, setParams] = useSearchParams();
   const selected = params.get("ticket") || "";
@@ -124,7 +132,7 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
   const [raising, setRaising] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const can = (permission: string) => scope === "tenant" || permissions.includes(permission);
+  const can = (permission: string) => scope === "tenant" ? permission === "tickets.reply" : permissions.includes(permission);
   const fail = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
   const loadList = useCallback(() => supportRequest<{ items: Ticket[] }>(scope, `/tickets${filter ? `?status=${filter}` : ""}`).then(result => setItems(result.items)).catch(fail), [scope, filter]);
   useEffect(() => { void loadList(); }, [loadList]);
@@ -145,41 +153,40 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
   };
   const submitRaise = (event: FormEvent) => {
     event.preventDefault();
-    const body = scope === "tenant" ? { subject: raise.subject, body: raise.body }
-      : { subject: raise.subject, body: raise.body, company_id: raise.company_id, assigned_group: raise.assigned_group || null };
+    const body = { subject: raise.subject, body: raise.body, company_id: raise.company_id, assigned_group: raise.assigned_group || null };
     void act(() => supportRequest<Ticket>(scope, "/tickets", { method: "POST", body: JSON.stringify(body) })).then(result => {
       if (result) { setRaising(false); setRaise({ subject: "", body: "", company_id: "", assigned_group: "support" }); select(result.id); }
     });
   };
-  const statusChoices: TicketStatus[] = scope === "tenant" ? (ticket?.status === "closed" ? ["open"] : ["closed"]) : ["open", "in_progress", "resolved", "closed"];
+  const canComment = scope === "platform" ? can("tickets.reply") : ticket?.status !== "closed";
   return <section className="support-tickets" aria-label="Tickets">
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}
     <div className="support-panel-head">
       <label className="support-filter">Status<select value={filter} onChange={event => setFilter(event.target.value as "" | TicketStatus)}><option value="">All</option>
         {(Object.keys(STATUS_LABELS) as TicketStatus[]).map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}</select></label>
-      {can("tickets.create") ? <button type="button" className="btn" onClick={() => setRaising(!raising)}>{scope === "tenant" ? "Ask the Tenali team" : "Raise a ticket"}</button> : null}
+      {can("tickets.create") ? <button type="button" className="btn" onClick={() => setRaising(!raising)}>Raise a ticket</button> : null}
     </div>
     {raising ? <form className="ops-form ops-card support-compose" onSubmit={submitRaise}>
-      <h3>{scope === "tenant" ? "New query for the Tenali team" : "New ticket for a workspace"}</h3>
-      {scope === "platform" ? <><label>Workspace<select required value={raise.company_id} onChange={event => setRaise({ ...raise, company_id: event.target.value })}>
+      <h3>New ticket for a workspace</h3>
+      <><label>Workspace<select required value={raise.company_id} onChange={event => setRaise({ ...raise, company_id: event.target.value })}>
         <option value="">Choose a workspace</option>{workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.company_name} ({workspace.tenant_slug})</option>)}</select></label>
-        <label>Assign to<select value={raise.assigned_group} onChange={event => setRaise({ ...raise, assigned_group: event.target.value })}><option value="support">Support group</option><option value="admin">Admin group</option></select></label></> : null}
+        <label>Assign to<select value={raise.assigned_group} onChange={event => setRaise({ ...raise, assigned_group: event.target.value })}><option value="support">Support group</option><option value="admin">Admin group</option></select></label></>
       <label>Subject<input required maxLength={200} value={raise.subject} onChange={event => setRaise({ ...raise, subject: event.target.value })} /></label>
       <label>Details<textarea required maxLength={5000} rows={4} value={raise.body} onChange={event => setRaise({ ...raise, body: event.target.value })} /></label>
-      <p className="social-caption">{scope === "tenant" ? "Every Tenali support, admin and owner user is notified. Replies appear here and under the bell." : "The workspace owners and admins are notified and can reply in the thread."}</p>
+      <p className="social-caption">The workspace owners and admins are notified and can comment on the ticket.</p>
       <div className="shop-actions"><button className="btn" disabled={busy}><Send size={15} />Send</button><button type="button" className="btn light" onClick={() => setRaising(false)}>Cancel</button></div>
     </form> : null}
     <div className="support-layout">
       <ul className="support-list support-ticket-list">{items.map(item => <li key={item.id} className={item.id === selected ? "is-selected" : ""}>
         <button type="button" onClick={() => select(item.id)}>
           <strong>T-{item.ticket_number} · {item.subject}</strong>
-          <small>{ORIGIN_LABELS[item.origin]}{scope === "platform" ? ` · ${item.company_name}` : ""}{item.assigned_group ? ` · ${item.assigned_group} group` : ""} · {when(item.updated_at)}</small>
+          <small>{scope === "platform" ? `${item.company_name} · ` : ""}{item.assigned_group ? `${item.assigned_group} group · ` : ""}{when(item.updated_at)}</small>
           <span className={`platform-status ticket-${item.status}`}>{STATUS_LABELS[item.status]}</span>
         </button></li>)}
         {!items.length ? <li><p className="social-caption">No tickets{filter ? " with this status" : " yet"}.</p></li> : null}</ul>
       {ticket ? <article className="ops-card support-thread" aria-label={`Ticket T-${ticket.ticket_number}`}>
         <header><h3>T-{ticket.ticket_number} · {ticket.subject}</h3>
-          <p className="social-caption">{ORIGIN_LABELS[ticket.origin]} · {ticket.company_name} · raised by {ticket.raised_by_platform ? `${ticket.created_by_name} (Tenali team)` : ticket.created_by_name} · <span className={`platform-status ticket-${ticket.status}`}>{STATUS_LABELS[ticket.status]}</span>
+          <p className="social-caption">{ticket.company_name} · raised by {ticket.created_by_name} (Tenali team) · <span className={`platform-status ticket-${ticket.status}`}>{STATUS_LABELS[ticket.status]}</span>
             {ticket.assigned_group ? ` · ${ticket.assigned_group} group` : ""}</p>
           {scope === "platform" && can("tickets.manage") ? <label className="support-filter">Assigned group<select value={ticket.assigned_group || ""} disabled={busy}
             onChange={event => void act(() => supportRequest<Ticket>(scope, `/tickets/${ticket.id}/comments`, { method: "POST", body: JSON.stringify({ assigned_group: event.target.value || null, change_group: true }) }))}>
@@ -188,13 +195,106 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
         <ol className="support-comments">{(ticket.comments || []).map(comment => <li key={comment.id} className={`comment-${comment.author_kind}`}>
           <small>{comment.author_kind === "system" ? "Update" : comment.author_kind === "platform" ? `${comment.author_name} · Tenali team` : comment.author_name} · {when(comment.created_at)}</small>
           <p>{comment.body}</p></li>)}</ol>
-        {can("tickets.reply") ? <form className="ops-form support-compose" onSubmit={submitReply}>
-          <label>Reply<textarea maxLength={5000} rows={3} value={reply.body} onChange={event => setReply({ ...reply, body: event.target.value })} /></label>
-          <label>Change status<select value={reply.status} onChange={event => setReply({ ...reply, status: event.target.value })}><option value="">Keep {STATUS_LABELS[ticket.status]}</option>
-            {statusChoices.filter(status => status !== ticket.status).map(status => <option key={status} value={status}>{scope === "tenant" && status === "open" ? "Reopen" : STATUS_LABELS[status]}</option>)}</select></label>
+        {canComment ? <form className="ops-form support-compose" onSubmit={submitReply}>
+          <label>Comment<textarea maxLength={5000} rows={3} value={reply.body} onChange={event => setReply({ ...reply, body: event.target.value })} /></label>
+          {scope === "platform" ? <label>Change status<select value={reply.status} onChange={event => setReply({ ...reply, status: event.target.value })}><option value="">Keep {STATUS_LABELS[ticket.status]}</option>
+            {(Object.keys(STATUS_LABELS) as TicketStatus[]).filter(status => status !== ticket.status).map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}</select></label> : null}
           <button className="btn" disabled={busy || (!reply.body.trim() && !reply.status)}><Send size={15} />Send</button>
-        </form> : <p className="social-caption">Your role can read tickets but not reply.</p>}
+        </form> : <p className="social-caption">{scope === "tenant" ? "This ticket is closed." : "Your role can read tickets but not comment."}</p>}
       </article> : <p className="social-caption support-thread-empty">Choose a ticket to read the thread.</p>}
+    </div>
+  </section>;
+}
+
+/** Queries are chats with the Tenali team. Workspace owners/admins raise them; the Tenali team replies. Once either
+ * side closes a query nobody can post again, and the workspace raises a new query instead. */
+export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permissions?: string[] }) {
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("query") || "";
+  const [filter, setFilter] = useState<"" | "open" | "closed">("open");
+  const [items, setItems] = useState<Query[]>([]);
+  const [query, setQuery] = useState<Query | null>(null);
+  const [message, setMessage] = useState("");
+  const [draft, setDraft] = useState({ subject: "", body: "" });
+  const [raising, setRaising] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLLIElement>(null);
+  const canReply = scope === "tenant" || permissions.includes("queries.reply");
+  const canClose = scope === "tenant" || permissions.includes("queries.close");
+  const fail = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
+  const loadList = useCallback(() => supportRequest<{ items: Query[] }>(scope, `/queries${filter ? `?status=${filter}` : ""}`).then(result => setItems(result.items)).catch(fail), [scope, filter]);
+  useEffect(() => { void loadList(); }, [loadList]);
+  useEffect(() => {
+    if (!selected) { setQuery(null); return; }
+    void supportRequest<Query>(scope, `/queries/${selected}`).then(setQuery).catch(fail);
+  }, [scope, selected]);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: "nearest" }); }, [query?.messages?.length]);
+  const select = (id: string) => { const next = new URLSearchParams(params); if (id) next.set("query", id); else next.delete("query"); setParams(next); };
+  const act = async (work: () => Promise<Query>) => {
+    setBusy(true); setError("");
+    try { const result = await work(); setQuery(result); await loadList(); changed(); return result; }
+    catch (failure) { fail(failure); return null; } finally { setBusy(false); }
+  };
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    if (!query || !message.trim()) return;
+    void act(() => supportRequest<Query>(scope, `/queries/${query.id}/messages`, { method: "POST", body: JSON.stringify({ body: message }) }))
+      .then(result => { if (result) setMessage(""); });
+  };
+  const close = () => {
+    if (!query || !window.confirm(`Close Q-${query.query_number}? Nobody can add messages after it is closed.`)) return;
+    void act(() => supportRequest<Query>(scope, `/queries/${query.id}/close`, { method: "POST" }));
+  };
+  const raise = (event: FormEvent) => {
+    event.preventDefault();
+    void act(() => supportRequest<Query>(scope, "/queries", { method: "POST", body: JSON.stringify(draft) })).then(result => {
+      if (!result) return;
+      setRaising(false); setDraft({ subject: "", body: "" });
+      if (filter === "closed") setFilter("open");
+      select(result.id);
+    });
+  };
+  const mine = (kind: string) => kind === scope;
+  return <section className="support-tickets" aria-label="Queries">
+    {error ? <FloatingAlert>{error}</FloatingAlert> : null}
+    <div className="support-panel-head">
+      <label className="support-filter">Show<select value={filter} onChange={event => setFilter(event.target.value as "" | "open" | "closed")}>
+        <option value="open">Open</option><option value="closed">Closed</option><option value="">All</option></select></label>
+      {scope === "tenant" ? <button type="button" className="btn" onClick={() => setRaising(!raising)}><MessageSquarePlus size={15} />New query</button> : null}
+    </div>
+    {raising ? <form className="ops-form ops-card support-compose" onSubmit={raise}>
+      <h3>New query for the Tenali team</h3>
+      <label>Subject<input required maxLength={200} value={draft.subject} onChange={event => setDraft({ ...draft, subject: event.target.value })} /></label>
+      <label>Message<textarea required maxLength={5000} rows={4} value={draft.body} onChange={event => setDraft({ ...draft, body: event.target.value })} /></label>
+      <p className="social-caption">The Tenali team is notified and replies here. You are notified under the bell when they reply.</p>
+      <div className="shop-actions"><button className="btn" disabled={busy}><Send size={15} />Send</button><button type="button" className="btn light" onClick={() => setRaising(false)}>Cancel</button></div>
+    </form> : null}
+    <div className="support-layout">
+      <ul className="support-list support-ticket-list">{items.map(item => <li key={item.id} className={item.id === selected ? "is-selected" : ""}>
+        <button type="button" onClick={() => select(item.id)}>
+          <strong>Q-{item.query_number} · {item.subject}</strong>
+          <small>{scope === "platform" ? `${item.company_name} · ` : ""}{item.origin === "announcement" ? "Announcement · " : ""}{item.message_count} message{item.message_count === 1 ? "" : "s"} · {when(item.updated_at)}</small>
+          <span className={`platform-status ticket-${item.status}`}>{item.status === "open"
+            ? item.last_from && item.last_from !== scope ? "Awaiting your reply" : "Open" : "Closed"}</span>
+        </button></li>)}
+        {!items.length ? <li><p className="social-caption">No {filter ? `${filter} ` : ""}queries.</p></li> : null}</ul>
+      {query ? <article className="ops-card support-thread query-chat" aria-label={`Query Q-${query.query_number}`}>
+        <header><h3>Q-{query.query_number} · {query.subject}</h3>
+          <p className="social-caption">{scope === "platform" ? `${query.company_name} · ` : ""}{query.origin === "announcement" ? "Announcement from the Tenali team" : `Raised by ${query.created_by_name}`} · <span className={`platform-status ticket-${query.status}`}>{query.status === "open" ? "Open" : "Closed"}</span></p>
+          {query.status === "open" && canClose ? <button type="button" className="btn light" disabled={busy} onClick={close}><Lock size={15} />Close query</button> : null}
+        </header>
+        <ol className="query-messages">{(query.messages || []).map(item => <li key={item.id} className={item.author_kind === "system" ? "query-system" : mine(item.author_kind) ? "query-mine" : "query-theirs"}>
+          {item.author_kind === "system" ? <small>{item.body} · {when(item.created_at)}</small> : <>
+            <small>{item.author_kind === "platform" ? `${item.author_name} · Tenali team` : item.author_name} · {when(item.created_at)}</small>
+            <p>{item.body}</p></>}</li>)}<li ref={end} aria-hidden="true" /></ol>
+        {query.status === "closed" ? <p className="social-caption query-closed">This query is closed{query.closed_by_name ? ` by ${query.closed_by_name}` : ""}. {scope === "tenant" ? "Raise a new query if you still need help." : "The workspace can raise a new query."}</p>
+          : canReply ? <form className="query-compose" onSubmit={send}>
+            <textarea aria-label="Message" maxLength={5000} rows={2} placeholder="Type a message" value={message} onChange={event => setMessage(event.target.value)}
+              onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+            <button className="btn" disabled={busy || !message.trim()} aria-label="Send message"><Send size={15} />Send</button>
+          </form> : <p className="social-caption">Your role can read queries but not reply.</p>}
+      </article> : <p className="social-caption support-thread-empty">Choose a query to open the conversation.</p>}
     </div>
   </section>;
 }

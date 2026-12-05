@@ -8,7 +8,7 @@ import { tenantApiOrigin, tenantBase } from "./features/tenantTransport";
 import { useLocation } from "react-router-dom";
 import { AccessPage } from "./pages/AccessPage";
 import { TeamPage } from "./pages/TeamPage";
-import { NotificationsPage, SupportTicketsPage } from "./pages/SupportPages";
+import { NotificationsPage, SupportQueriesPage, SupportTicketsPage } from "./pages/SupportPages";
 import { DomainsPage } from "./pages/DomainsPage";
 import { AccountPage } from "./pages/AccountPage";
 import { NewWorkspacePage } from "./pages/NewWorkspacePage";
@@ -112,6 +112,7 @@ export default function App() {
         <Route path="/platform/authentication" element={<PlatformAdminPage />} />
         <Route path="/platform/policies" element={<PlatformAdminPage />} />
         <Route path="/platform/ai" element={<PlatformAdminPage />} />
+        <Route path="/platform/queries" element={<PlatformAdminPage />} />
         <Route path="/platform/tickets" element={<PlatformAdminPage />} />
         <Route path="/platform/notifications" element={<PlatformAdminPage />} />
         <Route path="/platform/approvals" element={<PlatformAdminPage />} />
@@ -169,6 +170,7 @@ export default function App() {
         <Route path="/portal/masters/categories" element={<InventoryMasterPage key="categories" kind="categories" />} />
         <Route path="/portal/audit" element={<AuditPage />} />
         <Route path="/portal/team" element={<TeamPage/>}/>
+        <Route path="/portal/queries" element={<SupportQueriesPage/>}/>
         <Route path="/portal/support" element={<SupportTicketsPage/>}/>
         <Route path="/portal/notifications" element={<NotificationsPage/>}/>
         <Route path="/portal/account" element={<AccountPage/>}/>
