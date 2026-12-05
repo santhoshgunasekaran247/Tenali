@@ -1,5 +1,6 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { ArrowRight, CheckCircle2, TrendingUp, Truck, Users, Wallet } from "lucide-react";
 import { useAuth } from "../features/auth";
 import {
   ACCOUNT_GROUPS, ACCOUNT_TYPE_LABELS, financialYearStart, formatMoney, groupLabel, ledgerRequest,
@@ -95,19 +96,39 @@ export function AccountingDashboardPage() {
   const s = directory?.summary || {};
   const balanced = bs ? Math.abs(Number(bs.asset_total) - Number(bs.liabilities_and_equity)) < 0.005 : null;
   const gstNet = Number(s.tax_payable || 0) - Number(s.tax_receivable || 0);
+  const cash = Number(s.cash_in_hand || 0);
+  const bank = Number(s.bank_accounts || 0);
+  const profit = Number(pl?.net_income ?? 0);
+  const customersOwing = directory?.customers.parties.length ?? 0;
+  const suppliersOwed = directory?.suppliers.parties.length ?? 0;
+  const checks = [
+    balanced === false ? { text: "The books do not balance. Open the trial balance and ask your accountant", to: "/portal/accounting/statements", tone: "red" } : null,
+    cash < 0 ? { text: "Cash in hand is below zero. A sale or expense was probably recorded against the wrong account", to: "/portal/accounting/ledgers", tone: "red" } : null,
+    customersOwing ? { text: `Collect from ${plural(customersOwing, "customer")} with unpaid bills`, to: "/portal/receivables", tone: "amber" } : null,
+    suppliersOwed ? { text: `Pay ${plural(suppliersOwed, "supplier")} with open bills`, to: "/portal/accounting/ledgers?tab=suppliers", tone: "amber" } : null,
+    gstNet > 0 ? { text: `GST of ${formatMoney(gstNet)} is due after input credit`, to: "/portal/accounting/statements", tone: "amber" } : null,
+  ].filter(item => item !== null);
   return <AccountingShell title="Accounting dashboard" help={dashboardHelp}
     intro="Your business at a glance — cash, bank, who owes you, what you owe, and profit, from everything you have recorded.">
     {error || reportError ? <p className="ops-error" role="alert">{error || reportError}</p> : null}
-    <section className="ops-card">
-      <div className="ops-card-head"><h2>Money</h2></div>
-      <div className="acct-kpis">
-        <Kpi label="Cash-in-Hand (all stores)" value={formatMoney(s.cash_in_hand)} to="/portal/accounting/ledgers" />
-        <Kpi label="Bank Accounts" value={formatMoney(s.bank_accounts)} to="/portal/accounting/ledgers" />
-        <Kpi label="Customers owe us" value={formatMoney(s.receivables)}
-          note={plural(directory?.customers.parties.length ?? 0, "customer") + " with open bills"} to="/portal/accounting/ledgers?tab=customers" />
-        <Kpi label="We owe suppliers" value={formatMoney(s.payables)}
-          note={plural(directory?.suppliers.parties.length ?? 0, "supplier") + " with open bills"} to="/portal/accounting/ledgers?tab=suppliers" />
-      </div>
+    <section className="dashboard-glance" aria-label="At a glance">
+      <Link className="dashboard-glance-card tone-primary" to="/portal/accounting/ledgers"><span className="dashboard-glance-icon"><Wallet size={18} /></span>
+        <span className="dashboard-glance-label">Money available</span><strong>{formatMoney(cash + bank)}</strong>
+        <small>Cash in shops {formatMoney(cash)} · bank {formatMoney(bank)}</small></Link>
+      <Link className="dashboard-glance-card tone-amber" to="/portal/accounting/ledgers?tab=customers"><span className="dashboard-glance-icon"><Users size={18} /></span>
+        <span className="dashboard-glance-label">Customers owe us</span><strong>{formatMoney(s.receivables)}</strong>
+        <small>{plural(customersOwing, "customer")} with open bills</small></Link>
+      <Link className={`dashboard-glance-card ${Number(s.payables || 0) > 0 ? "tone-red" : "tone-primary"}`} to="/portal/accounting/ledgers?tab=suppliers"><span className="dashboard-glance-icon"><Truck size={18} /></span>
+        <span className="dashboard-glance-label">We owe suppliers</span><strong>{formatMoney(s.payables)}</strong>
+        <small>{plural(suppliersOwed, "supplier")} with open bills</small></Link>
+      <Link className={`dashboard-glance-card ${profit >= 0 ? "tone-green" : "tone-red"}`} to="/portal/accounting/statements"><span className="dashboard-glance-icon"><TrendingUp size={18} /></span>
+        <span className="dashboard-glance-label">{profit >= 0 ? "Profit this year" : "Loss this year"}</span><strong>{pl ? formatMoney(Math.abs(profit)) : "…"}</strong>
+        <small>Income {formatMoney(pl?.income_total as string)} − expenses {formatMoney(pl?.expense_total as string)}</small></Link>
+    </section>
+    <section className="dashboard-panel dashboard-attention" aria-labelledby="acct-attention-title">
+      <h2 id="acct-attention-title">Needs your attention</h2>
+      {checks.length ? <ul>{checks.map(item => <li key={item.text} className={`tone-${item.tone}`}><Link to={item.to}><span>{item.text}</span><ArrowRight size={16} /></Link></li>)}</ul>
+        : <p className="dashboard-all-clear"><CheckCircle2 size={18} />All clear. The books balance and nothing is waiting.</p>}
     </section>
     <section className="ops-card">
       <div className="ops-card-head"><h2>Loans, stock and tax</h2></div>
@@ -117,14 +138,6 @@ export function AccountingDashboardPage() {
         <Kpi label="Stock value at cost" value={formatMoney(s.stock)} />
         <Kpi label={gstNet >= 0 ? "GST payable (net of input credit)" : "GST input credit available"}
           value={formatMoney(Math.abs(gstNet))} note={`Output ${formatMoney(s.tax_payable)} · input ${formatMoney(s.tax_receivable)}`} />
-      </div>
-    </section>
-    <section className="ops-card">
-      <div className="ops-card-head"><h2>This financial year</h2></div>
-      <div className="acct-kpis">
-        <Kpi label="Income" value={formatMoney(pl?.income_total as string)} to="/portal/accounting/statements" />
-        <Kpi label="Expenses (incl. cost of goods sold)" value={formatMoney(pl?.expense_total as string)} to="/portal/accounting/statements" />
-        <Kpi label={Number(pl?.net_income ?? 0) >= 0 ? "Net profit" : "Net loss"} value={formatMoney(Math.abs(Number(pl?.net_income ?? 0)))} />
         <div className="acct-kpi"><span>Books balance</span>
           <strong className={balanced === false ? "acct-warn" : "acct-ok"}>
             {balanced === null ? "Checking…" : balanced ? "Balanced" : "Needs review"}</strong>

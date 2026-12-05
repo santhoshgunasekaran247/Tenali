@@ -64,6 +64,7 @@ export function Header({ menuOpen, onMenuToggle, previewCompany }: HeaderProps) 
   const storefrontOpen=previewCompany ? true : (auth.storefront||company)?.storefront_enabled!==false;
   const navText=(key:string,fallback:string)=>storefrontText(navigation[key]||fallback,displayBrand);
   const inPortal=location.pathname.startsWith("/portal");
+  const inPlatform=location.pathname.startsWith("/platform");
   const marketplace=!inPortal&&storefrontOpen&&["marketplace","category_first"].includes(storefrontCompany?.storefront_template||"");
   const boutique=!inPortal&&storefrontOpen&&storefrontCompany?.storefront_template==="boutique";
   const collectionHeader=!inPortal&&storefrontOpen&&["heritage","supermarket","jewellery"].includes(storefrontCompany?.storefront_template||"");
@@ -107,10 +108,11 @@ export function Header({ menuOpen, onMenuToggle, previewCompany }: HeaderProps) 
         </div> : storefrontCompany&&storefrontOpen&&!marketplace&&!boutique&&!collectionHeader ? primaryMenu : null}
         {auth.storefront&&storefrontOpen&&!inPortal&&cartModeState.mode&&(cartModeState.mode!=="none"||cart.items.length)?<Link to={link("nav.cart", "/cart", "").to} className={`header-cart-link${cartModeState.mode==="enquiry"?" header-enquiry-link":""}`}>{link("nav.cart", "/cart", cartWords(cartModeState.mode).list).children} ({cart.items.reduce((total,item)=>total+item.quantity,0)})</Link>:null}
         {storefrontCompany&&!inPortal?<Link {...link("nav.shopper_account", "/account", navText("shopper_account","Shopper Account"))} />:null}
-        {!auth.user?<Link {...link("nav.sign_in", "/login", navText("sign_in","Workspace Staff Sign In"))} onClick={()=>menuOpen&&onMenuToggle()} />:null}
+        {!auth.user&&!inPlatform?<Link {...link("nav.sign_in", "/login", navText("sign_in","Workspace Staff Sign In"))} onClick={()=>menuOpen&&onMenuToggle()} />:null}
         <WorkspaceBar navigation={navigation}/>
       </nav>
       {auth.user&&inPortal?<NotificationBell scope="tenant"/>:null}
+      {inPlatform?<div id="header-platform-slot" className="header-platform-slot"/>:null}
       <button ref={menuToggleRef} className="menu" aria-label={menuOpen?"Close menu":"Open menu"} aria-controls="header-navigation" aria-expanded={menuOpen} onClick={onMenuToggle}>{menuOpen?"×":"☰"}</button>
       {marketplace&&menuItems.length ? <nav className="marketplace-departments" aria-label="Store departments">
         {sectionLinks}

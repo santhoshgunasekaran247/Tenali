@@ -1,22 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowDownRight, ArrowRight, BarChart3, Boxes, CircleDollarSign, ClipboardList, Globe2, Menu, Sparkles, Store, UsersRound, X } from "lucide-react";
+import { ArrowDownRight, ArrowRight, BarChart3, Boxes, CircleDollarSign, ClipboardList, Globe2, Landmark, LifeBuoy, Menu, PackageCheck, Sparkles, Store, UsersRound, X } from "lucide-react";
 import { policyPath, policyRequest, type PublicPolicy } from "../features/policies";
-import productTour from "../content/product-tour.json";
+import overview from "../content/tutorials/overview.json";
 import { useDismissOutside } from "../features/useDismissOutside";
 import "./platform-home.css";
 
 const capabilities = [
-  { icon: Boxes, number: "01", title: "Add the things you sell", text: "Keep product names, prices and stock in one list. Already have an Excel sheet? Use bulk upload instead of typing everything again." },
-  { icon: ClipboardList, number: "02", title: "Make a bill for a sale", text: "Choose the customer and products, check the amount and save the bill. Keep your purchase bills here too." },
-  { icon: BarChart3, number: "03", title: "See what is left in stock", text: "Check how much stock you own, what is running low and where items are kept when you have more than one store." },
-  { icon: CircleDollarSign, number: "04", title: "Know who has paid", text: "Record money received and money paid. Check which customers still owe you and which suppliers you need to pay." },
-  { icon: Store, number: "05", title: "Sell on your own website", text: "Your products become your online shop. Customers can send a WhatsApp list enquiry or place an order. Add your own domain when you are ready." },
-  { icon: Sparkles, number: "06", title: "Ask Tenali AI for help", text: "Get AI help alongside your everyday work. Turn a bill into a draft or a catalogue into an Excel upload. You review the details before saving. AI needs to be enabled." },
+  { icon: Boxes, number: "01", title: "Add the things you sell", text: "Keep product names, prices, GST codes and stock in one list. Already have an Excel sheet? Download the ready-made template and bulk upload products, stock, customers or suppliers in one go." },
+  { icon: ClipboardList, number: "02", title: "Make a bill in seconds", text: "Choose the customer and products and save. GST, the payment and the stock that left the shop are all recorded together. Make quotations, take sales returns and give refunds too." },
+  { icon: PackageCheck, number: "03", title: "Buy stock and return it", text: "Save supplier bills, let your stores ask for stock, return goods to a supplier and write off damaged items. Stock and the amount you owe stay correct." },
+  { icon: BarChart3, number: "04", title: "See what is left in stock", text: "Check how much stock you have, what is running low and which store has it. Dashboards show what needs your attention first." },
+  { icon: CircleDollarSign, number: "05", title: "Know who has paid", text: "Record cash, UPI, card and bank payments. See which customers still owe you, which suppliers you need to pay, and match card machine payouts with your bank." },
+  { icon: Landmark, number: "06", title: "Books without the jargon", text: "Open your books once and every bill and payment goes into them automatically. Close each shop's day in one step, then see your profit, balance sheet and GST reports in plain English." },
+  { icon: Store, number: "07", title: "Sell on your own website", text: "Your products become your online shop. Customers can send a WhatsApp enquiry or pay online with Razorpay. Add your own domain when you are ready." },
+  { icon: Sparkles, number: "08", title: "Ask Tenali AI for help", text: "Turn a supplier bill photo into a draft purchase, or a catalogue into a bulk upload file. You check everything before it is saved. AI needs to be enabled." },
+  { icon: LifeBuoy, number: "09", title: "Help is built in", text: "Short videos and a printable guide sit inside the app. Ask the Tenali team a question from Queries and follow any ticket raised for your business." },
 ];
 
 function tourTime(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
 export function PlatformHomePage() {
@@ -27,17 +31,7 @@ export function PlatformHomePage() {
   const menuRef = useRef<HTMLElement>(null);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
   useDismissOutside(menuRef, () => setMenuOpen(false), menuOpen, menuToggleRef);
-  const [activeChapter, setActiveChapter] = useState(0);
   const [videoNotice, setVideoNotice] = useState("");
-  const [videoMuted, setVideoMuted] = useState(false);
-  const seekToChapter = (seconds: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    setVideoNotice("");
-    video.currentTime = seconds;
-    video.focus();
-    void video.play().catch(() => setVideoNotice("Press the video's play button to continue, or read the steps below."));
-  };
   useEffect(() => {
     let active = true;
     void policyRequest<PublicPolicy>("/legal/platform/contact").then(policy => {
@@ -57,7 +51,7 @@ export function PlatformHomePage() {
       <a className="marketing-brand" href="#top" aria-label="Tenali home"><img src="/tenali-logo.png" alt="Tenali" /></a>
       <button ref={menuToggleRef} className="marketing-menu" type="button" aria-expanded={menuOpen} aria-controls="marketing-nav" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
       <nav ref={menuRef} id="marketing-nav" className={menuOpen ? "marketing-nav is-open" : "marketing-nav"} aria-label="Main navigation" onClick={() => setMenuOpen(false)}>
-        <a href="#what-we-do">What you can do</a><a href="#how-it-works">Getting started</a><a href="#demo">Watch the guide</a><a href="#about">Who it is for</a><a href="#contact">Contact</a>
+        <a href="#what-we-do">What you can do</a><a href="#how-it-works">Getting started</a><a href="#demo">Watch the video</a><a href="#about">Who it is for</a><a href="#contact">Contact</a>
         <Link className="marketing-nav-login" to="/login">Sign in</Link><Link className="marketing-button small" to="/register">Set up my business <ArrowRight size={16} /></Link>
       </nav>
     </header>
@@ -68,9 +62,9 @@ export function PlatformHomePage() {
           <div className="hero-copy">
             <p className="marketing-kicker"><span /> FOR SHOPS, TRADERS AND SELLERS</p>
             <h1>Your stock, bills and accounts.<br/><em>Your shop. All connected.</em></h1>
-            <p className="hero-description">Run your day-to-day operations, manage inventory, record purchases and sales, and keep your accounting and payments together. Your own ecommerce website connects to the same products, orders and stock—with AI help beside your work, from buying goods to delivering orders.</p>
-            <div className="marketing-actions"><Link className="marketing-button" to="/register">Set up my business <ArrowRight size={18} /></Link><a className="marketing-button secondary" href="#demo">Watch the step-by-step guide <ArrowDownRight size={18} /></a></div>
-            <p className="hero-note">WhatsApp list enquiries · Razorpay payments · Shiprocket or your own delivery · Your own domain. Connect the services you need.</p>
+            <p className="hero-description">Run your day-to-day operations, manage inventory, record purchases and sales, and keep your accounting and payments together, in plain English. Your own ecommerce website connects to the same products, orders and stock, with AI help beside your work, from buying goods to delivering orders.</p>
+            <div className="marketing-actions"><Link className="marketing-button" to="/register">Set up my business <ArrowRight size={18} /></Link><a className="marketing-button secondary" href="#demo">Watch Tenali in {Math.max(1, Math.round(overview.duration / 60))} minutes <ArrowDownRight size={18} /></a></div>
+            <p className="hero-note">Works in your web browser on a laptop, tablet or phone · Nothing to install · Start small and switch on more when you need it.</p>
           </div>
           <div className="hero-visual">
             <div className="hero-visual-label"><span /> A QUICK CHECK OF YOUR BUSINESS</div>
@@ -89,32 +83,20 @@ export function PlatformHomePage() {
       </div></section>
 
       <section className="marketing-how" id="how-it-works"><div className="marketing-container how-grid"><div><p className="marketing-kicker light">GETTING STARTED</p><h2>Start with your shop.<br/>Then your first product.</h2><p>You do not have to set up everything at once. Begin with the basics and use the other tools when you need them.</p><Link className="marketing-text-link light-link" to="/register">Set up my business <ArrowRight size={17}/></Link></div>
-        <div className="steps"><div><span>01</span><div><h3>Create your business account</h3><p>Sign up, then add your business details and stores.</p></div></div><div><span>02</span><div><h3>Add products and people</h3><p>Add what you sell, your customers and your suppliers. Use Excel for a longer product list.</p></div></div><div><span>03</span><div><h3>Record your first sale</h3><p>Make a bill, record the payment and check your stock. Share your online shop when it is ready.</p></div></div></div>
+        <div className="steps"><div><span>01</span><div><h3>Create your business account</h3><p>Sign up, then add your business details and stores.</p></div></div><div><span>02</span><div><h3>Add products and people</h3><p>Add what you sell, your customers and your suppliers. Use the bulk upload template for a longer list.</p></div></div><div><span>03</span><div><h3>Record your first sale</h3><p>Make a bill, record the payment and check your stock. Open your books when you want profit and GST reports, and share your online shop when it is ready.</p></div></div></div>
       </div></section>
 
-      <section className="marketing-section demo-section" id="demo"><div className="marketing-container demo-grid"><div className="demo-intro"><p className="marketing-kicker">WATCH THE GUIDE</p><h2>See how to use Tenali.<br/><em>One step at a time.</em></h2><p>Start with AI, accounts and money borrowed or lent. Then follow purchase bills, stores, menus, your dashboard, products, sales and your online shop. We explain what the fields mean, not just where to click.</p><p className="demo-disclaimer">A narrated guide with a gentle Indian-English female voice and quiet background music. Read the instructions in the dark panel and follow the app in the light panel. Captions and the written guide work without sound. Actual app screens use sample data; no customer records or live AI replies are shown. Some features need to be enabled for your business.</p><a className="marketing-text-link" href="#demo-transcript" onClick={() => document.getElementById("demo-transcript")?.setAttribute("open", "")}>Read every step instead <ArrowRight size={17}/></a></div>
-        <div className="demo-player"><video controls preload="metadata" playsInline ref={videoRef} aria-label="How to use Tenali: a narrated step-by-step guide" poster="/tenali-product-tour-poster.jpg"
-          onVolumeChange={event => setVideoMuted(event.currentTarget.muted || event.currentTarget.volume === 0)}
-          onTimeUpdate={event => setActiveChapter(productTour.chapters.reduce((current, chapter, index) => event.currentTarget.currentTime >= chapter.start ? index : current, 0))}
-          onError={() => setVideoNotice("The video could not be loaded. You can still read every step below.")}>
-          <source src="/tenali-product-tour-veena-v2.mp4" type="video/mp4"/><track kind="captions" src="/tenali-product-tour.vtt" srcLang="en" label="English"/><track kind="chapters" src="/tenali-product-tour-chapters.vtt" srcLang="en" label="Guide chapters"/>Your browser cannot play this video. Read the steps below.</video><div className="demo-player-caption"><span><span className="demo-dot"/> INSTRUCTIONS LEFT · APP SCREEN RIGHT</span><span>{tourTime(productTour.duration)} · SAMPLE DATA · PAUSE ANY TIME</span><button type="button" className="demo-audio-toggle" aria-pressed={videoMuted} onClick={() => {
-            const video = videoRef.current;
-            if (!video) return;
-            if (videoMuted) { video.muted = false; if (video.volume === 0) video.volume = 1; }
-            else video.muted = true;
-            setVideoMuted(video.muted);
-          }}>{videoMuted ? "Unmute guide" : "Mute guide"}</button></div></div>
+      <section className="marketing-section demo-section" id="demo"><div className="marketing-container demo-grid"><div className="demo-intro"><p className="marketing-kicker">WATCH THE VIDEO</p><h2>Tenali in {Math.max(1, Math.round(overview.duration / 60))} minutes.<br/><em>Simple, affordable, for everyone.</em></h2><p>See what Tenali does, from your first product to your daily accounts, your online shop and getting help. Everything is in plain English, so you never need to be an accountant.</p><p className="demo-disclaimer">Narrated with captions and quiet background music. The app screens use a sample shop with made-up data. The full step-by-step video, with timings for every topic and a printable PDF guide, is inside your workspace under Help &amp; Guides.</p></div>
+        <div className="demo-player"><video controls preload="metadata" playsInline ref={videoRef} aria-label={overview.title} poster={overview.poster}
+          onError={() => setVideoNotice("The video could not be loaded. Please try again later, or sign in and open Help & Guides.")}>
+          <source src={overview.video} type="video/mp4"/><track kind="captions" src={overview.captions} srcLang="en" label="English"/><track kind="chapters" src={overview.chaptersTrack} srcLang="en" label="Chapters"/>Your browser cannot play this video.</video><div className="demo-player-caption"><span><span className="demo-dot"/> SAMPLE DATA · PAUSE ANY TIME</span><span>{tourTime(overview.duration)} · CAPTIONS AVAILABLE</span></div></div>
         {videoNotice ? <p className="demo-notice" role="status">{videoNotice}</p> : null}
-        <nav className="demo-chapters" aria-label="Video chapters"><h3>Jump to the part you need</h3><p>Choose a time to play that chapter. Use full screen for a closer look at the app.</p><ol>{productTour.chapters.map((chapter, index) => <li key={chapter.start}><button type="button" aria-current={activeChapter === index ? "true" : undefined} onClick={() => seekToChapter(chapter.start)}><span className="demo-chapter-time">{tourTime(chapter.start)}</span><span><strong>{chapter.title}</strong><small>{chapter.summary}</small></span></button></li>)}</ol></nav>
-        <details className="demo-transcript" id="demo-transcript"><summary>Read the full step-by-step guide</summary>
-          {productTour.chapters.map((chapter, index) => <section key={chapter.start}><h3>{tourTime(chapter.start)} — {chapter.title}</h3><ol>{productTour.steps.filter(step => step.chapter === index).map(step => <li key={step.start}><span className="demo-step-time">{tourTime(step.start)}–{tourTime(step.end)}</span><strong>{step.title}</strong><p>{step.instruction}</p><p className="demo-step-note">{step.note}</p></li>)}</ol></section>)}
-        </details>
       </div></section>
 
       <section className="marketing-about" id="about"><div className="marketing-container about-grid"><div><p className="marketing-kicker">WHO IS IT FOR?</p><h2>For people who buy<br/><em>and sell products.</em></h2></div><div><p className="about-lead">A shop, a trading business or a seller with stock to manage. Tenali helps you keep the everyday records together, with your own online shop and AI help when you need it.</p><p>Use it yourself or give your team their own access. You can keep selling at your counter without opening an online shop. Tenali is made by Sru Global.</p><div className="about-values"><span><UsersRound size={19}/> Work on your own or with a team</span><span><Globe2 size={19}/> Your own online shop</span></div></div></div></section>
 
       <section className="marketing-contact" id="contact"><div className="marketing-container contact-grid"><div><p className="marketing-kicker light">LET’S GET STARTED</p><h2>Your next bill.<br/>Your next stock check.</h2><p>Keep them in one place. Set up your business or contact us if you need help deciding.</p></div><div className="contact-actions"><Link className="marketing-button contact-button" to="/register">Set up my business <ArrowRight size={18}/></Link>{contactEmail ? <a className="contact-link" href={`mailto:${contactEmail}`}>{contactEmail} <ArrowRight size={17}/></a> : contactUnavailable ? <p>Contact details could not be loaded. Please try the business information page.</p> : <p>Loading contact details…</p>}<Link className="contact-link" to={policyPath("platform", "contact")}>Contact & business information <ArrowRight size={17}/></Link><p>Questions about an order? Please contact the seller directly through their storefront.</p></div></div></section>
     </main>
-    <footer className="marketing-footer"><div className="marketing-container footer-grid"><div><img src="/tenali-logo.png" alt="Tenali" /><p>Products, bills, stock and your online shop.<br/>Made by Sru Global.</p></div><div><strong>EXPLORE</strong><a href="#what-we-do">What you can do</a><a href="#demo">How to use Tenali</a><Link to="/login">Sign in</Link></div><div><strong>INFORMATION</strong><Link to={policyPath("platform", "contact")}>Contact</Link><Link to={policyPath("platform", "privacy")}>Privacy</Link><Link to={policyPath("platform", "terms")}>Terms</Link><Link to={policyPath("platform", "data-deletion")}>Data deletion</Link></div></div><div className="marketing-container footer-bottom"><span>© {new Date().getFullYear()} Sru Global. Tenali.</span><a href="#top">BACK TO TOP ↑</a></div></footer>
+    <footer className="marketing-footer"><div className="marketing-container footer-grid"><div><img src="/tenali-logo.png" alt="Tenali" /><p>Products, bills, stock and your online shop.<br/>Made by Sru Global.</p></div><div><strong>EXPLORE</strong><a href="#what-we-do">What you can do</a><a href="#demo">Watch the video</a><Link to="/login">Sign in</Link></div><div><strong>INFORMATION</strong><Link to={policyPath("platform", "contact")}>Contact</Link><Link to={policyPath("platform", "privacy")}>Privacy</Link><Link to={policyPath("platform", "terms")}>Terms</Link><Link to={policyPath("platform", "data-deletion")}>Data deletion</Link></div></div><div className="marketing-container footer-bottom"><span>© {new Date().getFullYear()} Sru Global. Tenali.</span><a href="#top">BACK TO TOP ↑</a></div></footer>
   </div>;
 }

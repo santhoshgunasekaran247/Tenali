@@ -50,6 +50,7 @@ export const portalEntries: PortalEntry[] = [
   { label: "Queries", path: "/portal/queries", admin: true, group: "Admin" },
   { label: "Tickets", path: "/portal/support", admin: true, group: "Admin" },
   { label: "Notifications", path: "/portal/notifications", group: "My Workspace" },
+  { label: "Help & Guides", path: "/portal/help", group: "My Workspace" },
   { label: "My Account", path: "/portal/account", group: "My Workspace" },
   { label: "New Workspace", path: "/portal/new-workspace", group: "My Workspace" },
 ];

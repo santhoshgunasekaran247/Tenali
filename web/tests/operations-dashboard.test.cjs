@@ -72,3 +72,17 @@ test("outstanding balances appear first, grouped by scope and linked to follow-u
   assert.doesNotMatch(selected, /Borrowing &amp; refunds/);
   assert.doesNotMatch(render("day"), /Outstanding &amp; follow-up/);
 });
+
+test("key numbers come first and actionable follow-ups are listed, or an all-clear message", () => {
+  const busy = render("month", "", {
+    inventory: { quantity_in_hand: 10, low_stock_items: 2, categories: 1, total_products: 4, active_products: 4 },
+    receivables: { open: 3, outstanding: 1250, reminders_due: 1, bad_debt: 0 },
+  });
+  assert.ok(busy.indexOf("At a glance") < busy.indexOf("Needs your attention"));
+  assert.ok(busy.indexOf("Needs your attention") < busy.indexOf("Monthly financial overview"));
+  assert.match(busy, /Customers owe you/);
+  assert.match(busy, /2 products are running low on stock/);
+  assert.match(busy, /1 customer payment reminder to send today/);
+  assert.match(busy, /href="\/portal\/inventory\?view=alerts"/);
+  assert.match(render("month"), /All clear\. Nothing needs your attention right now\./);
+});

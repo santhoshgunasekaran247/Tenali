@@ -1,0 +1,328 @@
+{
+  "id": "overview",
+  "title": "Tenali in five minutes",
+  "summary": "A quick tour of what Tenali does: products, bills, stock, money, accounts, your online shop and getting help.",
+  "video": "/tutorials/tenali-overview.mp4",
+  "poster": "/tutorials/tenali-overview-poster.jpg",
+  "captions": "/tutorials/tenali-overview.vtt",
+  "chaptersTrack": "/tutorials/tenali-overview-chapters.vtt",
+  "pdf": null,
+  "duration": 310.0,
+  "chapters": [
+    {
+      "title": "Welcome to Tenali",
+      "summary": "What Tenali is and why it is easy to start.",
+      "start": 0.0,
+      "steps": [
+        {
+          "id": "welcome",
+          "title": "Your shop, all connected",
+          "screen": null,
+          "points": [
+            "Products and stock",
+            "Bills and purchases",
+            "Money and accounts",
+            "Your own online shop"
+          ],
+          "narration": "Welcome to Tenali. Tenali keeps your products, bills, stock, money and online shop together in one simple app, written in plain English, so you never need to be an accountant to use it.",
+          "explain": [
+            "Tenali is an app for shops, traders and sellers. Everything you record in one place, such as a sale, also updates your stock and your accounts."
+          ],
+          "start": 0.0,
+          "end": 17.0
+        },
+        {
+          "id": "simple",
+          "title": "Simple, affordable, accessible",
+          "screen": null,
+          "points": [
+            "Works in any web browser",
+            "Laptop, tablet or phone",
+            "Nothing to install",
+            "Start small, add more later"
+          ],
+          "narration": "Tenali runs in your web browser on a laptop, tablet or phone. There is nothing to install and no costly computer to buy. Start with billing and stock, and switch on more features only when you need them.",
+          "explain": [
+            "You only need an internet connection and a browser. You can begin with the basics and turn on accounting, an online shop or AI help later."
+          ],
+          "start": 17.0,
+          "end": 35.0
+        }
+      ]
+    },
+    {
+      "title": "Find your way around",
+      "summary": "The portal home and the dashboard.",
+      "start": 35.0,
+      "steps": [
+        {
+          "id": "portal",
+          "title": "The portal home",
+          "screen": "/portal",
+          "menu": "My Workspace > Operations Portal",
+          "narration": "After you sign in, the portal home shows every area of your business. The menu on the left groups the screens into Operations, Accounting, Admin and My Workspace.",
+          "explain": [
+            "Operations is for daily selling and buying. Accounting is for money and books. Admin is for owners and administrators. My Workspace has your notifications, account and help."
+          ],
+          "start": 35.0,
+          "end": 50.0
+        },
+        {
+          "id": "dashboard",
+          "title": "Your dashboard",
+          "screen": "/portal/dashboard",
+          "menu": "Dashboard",
+          "narration": "The dashboard puts the important numbers first: sales, money still to collect, and stock running low. Below them, a list called Needs your attention tells you exactly what to do next.",
+          "explain": [
+            "Each card on the dashboard opens the screen where you can act on it."
+          ],
+          "start": 50.0,
+          "end": 66.0
+        }
+      ]
+    },
+    {
+      "title": "Products and stock",
+      "summary": "Your product list and bulk upload from Excel.",
+      "start": 66.0,
+      "steps": [
+        {
+          "id": "inventory",
+          "title": "Products and stock",
+          "screen": "/portal/inventory",
+          "menu": "Operations > Product Inventory",
+          "narration": "Product Inventory is your catalogue. Each product has its selling price, its GST code and the stock in every store. Items that are running low are highlighted, so you know what to reorder.",
+          "explain": [
+            "Stock goes up when you record a purchase and goes down when you make a sale. You do not need to change it by hand."
+          ],
+          "start": 66.0,
+          "end": 83.0
+        },
+        {
+          "id": "bulk-upload",
+          "title": "Bulk upload from Excel",
+          "screen": "/portal/bulk-upload",
+          "menu": "Operations > Bulk Upload",
+          "narration": "Have hundreds of products? Use Bulk Upload. Download the ready-made Excel template, fill it in and upload it. Tenali checks every row first and tells you exactly what to fix before anything is saved.",
+          "explain": [
+            "There are templates for products, contacts, opening stock and more. Each template always matches the latest version of the app."
+          ],
+          "start": 83.0,
+          "end": 101.0
+        }
+      ]
+    },
+    {
+      "title": "Selling and buying",
+      "summary": "Bills, purchases and contacts.",
+      "start": 101.0,
+      "steps": [
+        {
+          "id": "billing",
+          "title": "Make a bill",
+          "screen": "/portal/billing",
+          "menu": "Operations > Sales & Quotations",
+          "narration": "Sales and Quotations is your billing counter. Choose the customer, add the products and pick how they paid: cash, UPI, card or on credit. Tenali prepares a proper invoice that you can print or share.",
+          "explain": [
+            "A sale reduces stock and records the money received. If the customer pays later, the amount appears in Customer Collections."
+          ],
+          "start": 101.0,
+          "end": 119.0
+        },
+        {
+          "id": "purchases",
+          "title": "Record a purchase",
+          "screen": "/portal/purchases",
+          "menu": "Operations > Purchases",
+          "narration": "When goods arrive from a supplier, record the bill in Purchases. Your stock goes up straight away, and Tenali remembers how much you still owe that supplier.",
+          "explain": [
+            "Enter the supplier's bill number and the GST shown on their bill. Tenali uses this to work out your stock value."
+          ],
+          "start": 119.0,
+          "end": 133.0
+        },
+        {
+          "id": "contacts",
+          "title": "Customers and suppliers",
+          "screen": "/portal/parties",
+          "menu": "Operations > Contacts",
+          "narration": "Contacts keeps your customers and suppliers in one list, with their phone numbers, addresses and GST numbers, ready to use on every bill.",
+          "explain": [
+            "You can add a contact here or straight from the billing and purchase screens."
+          ],
+          "start": 133.0,
+          "end": 145.0
+        }
+      ]
+    },
+    {
+      "title": "Money and accounts",
+      "summary": "Cash and bank, collections, the accounting dashboard and daily close.",
+      "start": 145.0,
+      "steps": [
+        {
+          "id": "cash-bank",
+          "title": "Cash, bank and UPI",
+          "screen": "/portal/accounts",
+          "menu": "Accounting > Cash & Bank",
+          "narration": "Cash and Bank shows every rupee coming in and going out of your cash drawer, bank account and UPI. Expenses such as rent or tea for staff are recorded in a couple of taps.",
+          "explain": [
+            "Each account shows its running balance, so you always know how much money you have."
+          ],
+          "start": 145.0,
+          "end": 160.0
+        },
+        {
+          "id": "collections",
+          "title": "Who still needs to pay",
+          "screen": "/portal/receivables",
+          "menu": "Accounting > Customer Collections",
+          "narration": "Customer Collections lists who owes you money and since when. When a customer pays, record it here and the balance updates everywhere.",
+          "explain": [
+            "Part payments are fine. Tenali keeps the remaining balance until it is fully paid."
+          ],
+          "start": 160.0,
+          "end": 172.0
+        },
+        {
+          "id": "accounting-dashboard",
+          "title": "Your accounts at a glance",
+          "screen": "/portal/accounting",
+          "menu": "Accounting > Accounting Dashboard",
+          "narration": "The Accounting Dashboard explains your books in plain words: money available, what customers owe you, what you owe suppliers, and your profit or loss this year.",
+          "explain": [
+            "Anything that needs attention, such as GST due or suppliers to pay, is listed with a link to fix it."
+          ],
+          "start": 172.0,
+          "end": 186.0
+        },
+        {
+          "id": "store-close",
+          "title": "Close the day",
+          "screen": "/portal/accounting/store-close",
+          "menu": "Accounting > Store Daily Close",
+          "narration": "At the end of each day, open Store Daily Close. Count the cash in the drawer, and the day's sales are posted to your books as one tidy summary.",
+          "explain": [
+            "If the counted cash is different from what Tenali expects, you can see the difference before you close."
+          ],
+          "start": 186.0,
+          "end": 199.0
+        },
+        {
+          "id": "returns",
+          "title": "Returns and damaged stock",
+          "screen": "/portal/accounting/returns",
+          "menu": "Accounting > Sales Returns",
+          "narration": "Customer returns, returns to suppliers, and damaged or lost stock each have their own simple screen, so your stock and your books always agree.",
+          "explain": [
+            "Use Sales Returns, Purchase Returns and Stock Write-offs from the Accounting menu."
+          ],
+          "start": 199.0,
+          "end": 212.0
+        },
+        {
+          "id": "statements",
+          "title": "Profit and balance sheet",
+          "screen": "/portal/accounting/statements",
+          "menu": "Accounting > Balance Sheet & Profit",
+          "narration": "Your profit report and balance sheet are always up to date. Reports and Exports lets you download them for your accountant or for GST filing.",
+          "explain": [
+            "There is no year-end rush. Every sale, purchase and payment is already in the books."
+          ],
+          "start": 212.0,
+          "end": 225.0
+        }
+      ]
+    },
+    {
+      "title": "Grow online",
+      "summary": "Tenali AI, your own online shop and your team.",
+      "start": 225.0,
+      "steps": [
+        {
+          "id": "ai",
+          "title": "Ask Tenali AI",
+          "screen": "/portal/ai",
+          "menu": "Tenali AI",
+          "narration": "Ask Tenali AI in plain English, such as which products are running low. It can turn a supplier bill into a draft purchase, or a catalogue into a bulk upload file. You always review before anything is saved.",
+          "explain": [
+            "AI help needs to be switched on for your business."
+          ],
+          "start": 225.0,
+          "end": 243.0
+        },
+        {
+          "id": "storefront",
+          "title": "Your own online shop",
+          "screen": "/portal/storefront-design",
+          "menu": "Admin > Storefront Design",
+          "narration": "Turn your product list into your own online shop. Choose a design, your colours and banners. Customers can send a WhatsApp enquiry, or pay online with Razorpay or cash on delivery.",
+          "explain": [
+            "You can also connect your own domain name and choose Shiprocket, your own courier or store pickup."
+          ],
+          "start": 243.0,
+          "end": 260.0
+        },
+        {
+          "id": "team",
+          "title": "Your team",
+          "screen": "/portal/team",
+          "menu": "Admin > Users & Roles",
+          "narration": "Add your staff and decide exactly which screens each person can see, add to or change.",
+          "explain": [
+            "Owners and administrators can see everything. Other members only see the screens you allow."
+          ],
+          "start": 260.0,
+          "end": 269.0
+        }
+      ]
+    },
+    {
+      "title": "Help is close by",
+      "summary": "Queries, tickets, notifications and the help page.",
+      "start": 269.0,
+      "steps": [
+        {
+          "id": "queries",
+          "title": "Ask the Tenali team",
+          "screen": "/portal/queries",
+          "menu": "Admin > Queries",
+          "narration": "Need help? Owners and administrators can raise a query and chat with the Tenali team right here. Tickets and notifications keep you updated, and the bell at the top shows anything unread.",
+          "explain": [
+            "A query closes by itself if there is no reply from you for two days after the Tenali team answers. You can always open a new one."
+          ],
+          "start": 269.0,
+          "end": 285.0
+        },
+        {
+          "id": "help",
+          "title": "Step-by-step help",
+          "screen": "/portal/help",
+          "menu": "My Workspace > Help & Guides",
+          "narration": "Every screen is explained on the Help page, with a detailed video and a printable guide in simple English.",
+          "explain": [
+            "Open Help & Guides from My Workspace at any time."
+          ],
+          "start": 285.0,
+          "end": 295.0
+        },
+        {
+          "id": "thanks",
+          "title": "Simple. Affordable. Accessible.",
+          "screen": null,
+          "points": [
+            "Set up your business",
+            "Add your first product",
+            "Make your first bill"
+          ],
+          "narration": "That is Tenali. Simple to learn, affordable to run, and available wherever you are. Set up your business today and make your first bill in minutes.",
+          "explain": [
+            "Thank you for watching."
+          ],
+          "start": 295.0,
+          "end": 310.0
+        }
+      ]
+    }
+  ]
+}

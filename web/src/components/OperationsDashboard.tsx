@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FloatingAlert } from "./Notifications";
 import { Link } from "react-router-dom";
-import { ClipboardList, Package, RefreshCw, ShoppingBag, Truck } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, ClipboardList, IndianRupee, Package, RefreshCw, ShoppingBag, ShoppingCart, Truck, Users, Wallet } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../features/auth";
 import { toAssetUrl } from "../features/catalog/utils";
@@ -54,6 +54,26 @@ export function OperationsDashboard() {
     { label: "To collect", value: data.orders.to_collect, icon: ShoppingBag, tone: "green" },
     { label: "Needs review", value: data.orders.needs_review, icon: ClipboardList, tone: "red" },
   ] : [];
+  const periodName = period === "day" ? "on this day" : period === "month" ? "this month" : "in these dates";
+  const waitingOrders = data?.orders ? data.orders.to_confirm + data.orders.to_ship + data.orders.to_deliver + data.orders.needs_review : 0;
+  const glance = data ? [
+    data.sales ? { label: "Sales", value: money(data.sales.total), hint: `${quantity(data.sales.invoices)} invoices ${periodName}`, to: "/portal/billing", icon: IndianRupee, tone: "primary" } : null,
+    data.cash_flow ? { label: "Net money in", value: money(data.cash_flow.net), hint: "Money in minus money out, not profit", to: "/portal/accounts", icon: Wallet, tone: data.cash_flow.net < 0 ? "red" : "green" } : null,
+    data.receivables?.outstanding !== undefined && data.receivables ? { label: "Customers owe you", value: money(data.receivables.outstanding ?? 0), hint: `${quantity(data.receivables.open)} unpaid bills, all dates`, to: `/portal/receivables?status=OPEN${receivablesStoreFilter}`, icon: Users, tone: "amber" } : null,
+    data.purchases ? { label: "Purchases", value: money(data.purchases.total), hint: `${quantity(data.purchases.bills)} bills ${periodName}`, to: "/portal/purchases", icon: ShoppingCart, tone: "primary" } : null,
+    data.orders ? { label: "Orders waiting", value: quantity(waitingOrders), hint: "Online and WhatsApp orders to act on", to: "/portal/checkout", icon: Package, tone: waitingOrders ? "amber" : "green" } : null,
+    inventory ? { label: "Low on stock", value: quantity(inventory.low_stock_items), hint: "Products at or below reorder level", to: "/portal/inventory?view=alerts", icon: AlertTriangle, tone: inventory.low_stock_items ? "red" : "green" } : null,
+  ].filter(item => item !== null) : [];
+  const plural = (count: number, one: string, many: string) => `${quantity(count)} ${count === 1 ? one : many}`;
+  const attention = data ? [
+    data.orders?.to_confirm ? { text: `${plural(data.orders.to_confirm, "online order", "online orders")} to confirm`, to: "/portal/checkout", tone: "amber" } : null,
+    data.orders?.to_ship ? { text: `${plural(data.orders.to_ship, "order", "orders")} to pack and ship`, to: "/portal/checkout", tone: "amber" } : null,
+    data.orders?.needs_review ? { text: `${plural(data.orders.needs_review, "order needs", "orders need")} a closer look`, to: "/portal/checkout", tone: "red" } : null,
+    inventory?.low_stock_items ? { text: `${plural(inventory.low_stock_items, "product is", "products are")} running low on stock`, to: "/portal/inventory?view=alerts", tone: "red" } : null,
+    data.receivables?.reminders_due ? { text: `${plural(data.receivables.reminders_due, "customer payment reminder", "customer payment reminders")} to send today`, to: `/portal/receivables?focus=reminders${receivablesStoreFilter}`, tone: "amber" } : null,
+    data.purchases?.pending_receipts ? { text: `${plural(data.purchases.pending_receipts, "purchase is", "purchases are")} waiting to be received into stock`, to: "/portal/purchases", tone: "amber" } : null,
+    data.refunds_pending?.customer_count ? { text: `${plural(data.refunds_pending.customer_count, "customer refund", "customer refunds")} to pay`, to: "/portal/settlements/refunds", tone: "amber" } : null,
+  ].filter(item => item !== null) : [];
   return <section className="operations-dashboard" aria-labelledby="dashboard-title" aria-busy={loading}>
     <header className="ops-hero dashboard-hero">
       <Link className="portal-home-link" to="/portal">Back to Operations Portal</Link>
@@ -70,6 +90,14 @@ export function OperationsDashboard() {
     <div className="dashboard-content">
     {error ? <FloatingAlert>{error} <button type="button" className="ops-link-btn" onClick={() => setRevision(value => value + 1)}>Retry</button></FloatingAlert> : null}
     {loading ? <p className="dashboard-loading" role="status">Loading dashboard...</p> : data ? <>
+      {glance.length ? <section className="dashboard-glance" aria-label="At a glance">{glance.map(item => <Link key={item.label} to={item.to} className={`dashboard-glance-card tone-${item.tone}`}>
+        <span className="dashboard-glance-icon"><item.icon size={18} /></span><span className="dashboard-glance-label">{item.label}</span>
+        <strong>{item.value}</strong><small>{item.hint}</small></Link>)}</section> : null}
+      {glance.length ? <section className="dashboard-panel dashboard-attention" aria-labelledby="dashboard-attention-title">
+        <h2 id="dashboard-attention-title">Needs your attention</h2>
+        {attention.length ? <ul>{attention.map(item => <li key={item.text} className={`tone-${item.tone}`}><Link to={item.to}><span>{item.text}</span><ArrowRight size={16} /></Link></li>)}</ul>
+          : <p className="dashboard-all-clear"><CheckCircle2 size={18} />All clear. Nothing needs your attention right now.</p>}
+      </section> : null}
       {data.receivables || data.borrowing_outstanding !== null || data.refunds_pending ? <section className="dashboard-follow-up" aria-labelledby="dashboard-follow-up-title">
         <div className="dashboard-follow-up-heading">
           <h2 id="dashboard-follow-up-title">Outstanding &amp; follow-up</h2>

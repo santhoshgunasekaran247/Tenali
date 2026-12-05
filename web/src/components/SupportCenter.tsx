@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bell, CheckCheck, Lock, MessageSquarePlus, Send, Trash2 } from "lucide-react";
-import { FloatingAlert } from "./Notifications";
+import { FloatingAlert, useNotifications } from "./Notifications";
 import { accountRequest } from "../features/shop";
 import { tenantFetch } from "../features/tenantTransport";
 import { useDismissOutside } from "../features/useDismissOutside";
@@ -46,20 +46,47 @@ const queryHref = (scope: Scope, id: string) => scope === "platform" ? `/platfor
 const threadHref = (scope: Scope, item: NotificationItem) =>
   item.query_id ? queryHref(scope, item.query_id) : item.ticket_id ? ticketHref(scope, item.ticket_id) : null;
 const changed = () => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
+/** How often open screens check for new messages, comments and notifications while the tab is visible. */
+export const LIVE_REFRESH_MS = 10000;
+
+/** Calls `refresh` every `ms` while the browser tab is visible, and again as soon as the tab becomes visible. */
+export function usePolling(refresh: () => unknown, ms = LIVE_REFRESH_MS, enabled = true) {
+  const latest = useRef(refresh);
+  latest.current = refresh;
+  useEffect(() => {
+    if (!enabled) return;
+    const tick = () => { if (document.visibilityState === "visible") void latest.current(); };
+    const timer = window.setInterval(tick, ms);
+    document.addEventListener("visibilitychange", tick);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [ms, enabled]);
+}
 
 /** Bell with the unread count. Used only in the Operations Portal header and the Platform console. */
 export function NotificationBell({ scope }: { scope: Scope }) {
   const [data, setData] = useState<NotificationList>({ items: [], unread: 0 });
   const menu = useRef<HTMLDetailsElement>(null);
   const navigate = useNavigate();
+  const toasts = useNotifications();
+  const seen = useRef<Set<string> | null>(null);
+  const openRef = useRef<(item: NotificationItem) => void>(() => undefined);
   useDismissOutside(menu, () => { if (menu.current) menu.current.open = false; });
-  const load = useCallback(() => supportRequest<NotificationList>(scope, "/notifications?unread=true").then(setData).catch(() => undefined), [scope]);
+  const load = useCallback(() => supportRequest<NotificationList>(scope, "/notifications?unread=true").then(result => {
+    // The first load only remembers what is already unread; later loads pop up anything that has just arrived.
+    const known = seen.current;
+    const fresh = known ? result.items.filter(item => !known.has(item.id)) : [];
+    seen.current = new Set([...(known ?? []), ...result.items.map(item => item.id)]);
+    fresh.slice(0, 3).reverse().forEach(item => toasts?.show({ id: `bell-${item.id}`, tone: "message", content:
+      <div className="notification-toast"><b>{item.title}</b>{item.body ? <span>{item.body.slice(0, 160)}</span> : null}
+        <button type="button" onClick={() => { toasts.remove(`bell-${item.id}`); openRef.current(item); }}>Open</button></div> }));
+    setData(result);
+  }).catch(() => undefined), [scope, toasts]);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 60000);
     window.addEventListener("focus", load); window.addEventListener(NOTIFICATIONS_CHANGED, load);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", load); window.removeEventListener(NOTIFICATIONS_CHANGED, load); };
+    return () => { window.removeEventListener("focus", load); window.removeEventListener(NOTIFICATIONS_CHANGED, load); };
   }, [load]);
+  usePolling(load, 20000);
   const open = async (item: NotificationItem) => {
     if (menu.current) menu.current.open = false;
     setData(await supportRequest<NotificationList>(scope, `/notifications/${item.id}/read`, { method: "POST" }).then(() =>
@@ -67,6 +94,7 @@ export function NotificationBell({ scope }: { scope: Scope }) {
     changed();
     navigate(threadHref(scope, item) ?? (scope === "platform" ? "/platform/notifications" : "/portal/notifications"));
   };
+  openRef.current = item => void open(item);
   const all = scope === "platform" ? "/platform/notifications" : "/portal/notifications";
   return <details ref={menu} className="notification-bell">
     <summary aria-label={data.unread ? `Notifications, ${data.unread} unread` : "Notifications"}><Bell size={18} />
@@ -92,6 +120,7 @@ export function NotificationsPanel({ scope, canPost }: { scope: Scope; canPost: 
   const [busy, setBusy] = useState(false);
   const run = (work: Promise<NotificationList>) => { setBusy(true); setError(""); return work.then(result => { setData(result); changed(); }).catch(failure => setError(String(failure instanceof Error ? failure.message : failure))).finally(() => setBusy(false)); };
   useEffect(() => { void run(supportRequest<NotificationList>(scope, "/notifications")); }, [scope]);
+  usePolling(() => supportRequest<NotificationList>(scope, "/notifications").then(setData).catch(() => undefined));
   const post = (event: FormEvent) => {
     event.preventDefault();
     void run(supportRequest<NotificationList>(scope, "/notifications", { method: "POST", body: JSON.stringify(form) })).then(() => setForm({ title: "", body: "" }));
@@ -115,7 +144,7 @@ export function NotificationsPanel({ scope, canPost }: { scope: Scope; canPost: 
           if (window.confirm(`Delete the notice "${item.title}" for everyone?`)) void run(supportRequest<NotificationList>(scope, `/notifications/${item.id}`, { method: "DELETE" }));
         }}><Trash2 size={15} />Delete</button> : null}
       </div></li>)}</ul>
-    {!data.items.length ? <p className="social-caption">No notifications yet.</p> : null}
+    {!data.items.length ? <p className="support-empty">No notifications yet.</p> : null}
   </section>;
 }
 
@@ -127,6 +156,7 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
   const selected = params.get("ticket") || "";
   const [filter, setFilter] = useState<"" | TicketStatus>("");
   const [items, setItems] = useState<Ticket[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [reply, setReply] = useState({ body: "", status: "" });
   const [raise, setRaise] = useState({ subject: "", body: "", company_id: "", assigned_group: "support" });
@@ -135,12 +165,14 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
   const [busy, setBusy] = useState(false);
   const can = (permission: string) => scope === "tenant" ? permission === "tickets.reply" : permissions.includes(permission);
   const fail = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
-  const loadList = useCallback(() => supportRequest<{ items: Ticket[] }>(scope, `/tickets${filter ? `?status=${filter}` : ""}`).then(result => setItems(result.items)).catch(fail), [scope, filter]);
+  const loadList = useCallback(() => supportRequest<{ items: Ticket[] }>(scope, `/tickets${filter ? `?status=${filter}` : ""}`).then(result => { setItems(result.items); setLoaded(true); }).catch(fail), [scope, filter]);
   useEffect(() => { void loadList(); }, [loadList]);
+  const loadTicket = useCallback(() => selected ? supportRequest<Ticket>(scope, `/tickets/${selected}`).then(setTicket) : Promise.resolve(), [scope, selected]);
   useEffect(() => {
     if (!selected) { setTicket(null); return; }
-    void supportRequest<Ticket>(scope, `/tickets/${selected}`).then(setTicket).catch(fail);
-  }, [scope, selected]);
+    void loadTicket().catch(fail);
+  }, [selected, loadTicket]);
+  usePolling(() => Promise.all([loadList(), loadTicket().catch(() => undefined)]));
   const select = (id: string) => { const next = new URLSearchParams(params); if (id) next.set("ticket", id); else next.delete("ticket"); setParams(next); };
   const act = async (work: () => Promise<Ticket>) => {
     setBusy(true); setError("");
@@ -160,12 +192,14 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
     });
   };
   const canComment = scope === "platform" ? can("tickets.reply") : ticket?.status !== "closed";
+  // The details typed when the ticket was raised are its first comment; show them as the overview.
+  const [overview, ...comments] = ticket?.comments ?? [];
   return <section className="support-tickets" aria-label="Tickets">
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}
     <div className="support-panel-head">
-      <label className="support-filter">Status<select value={filter} onChange={event => setFilter(event.target.value as "" | TicketStatus)}><option value="">All</option>
+      <label className="support-filter">Show<select value={filter} onChange={event => setFilter(event.target.value as "" | TicketStatus)}><option value="">All tickets</option>
         {(Object.keys(STATUS_LABELS) as TicketStatus[]).map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}</select></label>
-      {can("tickets.create") ? <button type="button" className="btn" onClick={() => setRaising(!raising)}>Raise a ticket</button> : null}
+      {can("tickets.create") ? <button type="button" className="btn" onClick={() => setRaising(!raising)}><MessageSquarePlus size={15} />Raise a ticket</button> : null}
     </div>
     {raising ? <form className="ops-form ops-card support-compose" onSubmit={submitRaise}>
       <h3>New ticket for a workspace</h3>
@@ -184,16 +218,26 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
           <small>{scope === "platform" ? `${item.company_name} · ` : ""}{item.assigned_group ? `${item.assigned_group} group · ` : ""}{when(item.updated_at)}</small>
           <span className={`platform-status ticket-${item.status}`}>{STATUS_LABELS[item.status]}</span>
         </button></li>)}
-        {!items.length ? <li><p className="social-caption">No tickets{filter ? " with this status" : " yet"}.</p></li> : null}</ul>
+        {!loaded ? <li className="support-empty"><p>Loading tickets?</p></li> : !items.length ? <li className="support-empty"><p>No tickets{filter ? " with this status" : " yet"}.</p></li> : null}</ul>
       {ticket ? <article className="ops-card support-thread" aria-label={`Ticket T-${ticket.ticket_number}`}>
-        <header><h3>T-{ticket.ticket_number} · {ticket.subject}</h3>
-          <p className="social-caption">{ticket.company_name} · raised by {ticket.created_by_name} (Tenali team) · <span className={`platform-status ticket-${ticket.status}`}>{STATUS_LABELS[ticket.status]}</span>
-            {ticket.assigned_group ? ` · ${ticket.assigned_group} group` : ""}</p>
+        <header className="support-thread-head"><div><span className="support-thread-number">T-{ticket.ticket_number}</span><h3>{ticket.subject}</h3></div>
+          <span className={`platform-status ticket-${ticket.status}`}>{STATUS_LABELS[ticket.status]}</span></header>
+        <section className="ticket-overview" aria-label="Overview">
+          <h4>Overview</h4>
+          {overview ? <p>{overview.body}</p> : <p className="social-caption">No details were given.</p>}
+          <dl>
+            <div><dt>Workspace</dt><dd>{ticket.company_name}</dd></div>
+            <div><dt>Raised by</dt><dd>{ticket.created_by_name} (Tenali team)</dd></div>
+            <div><dt>Raised on</dt><dd>{when(ticket.created_at)}</dd></div>
+            <div><dt>Assigned to</dt><dd>{ticket.assigned_group ? `${ticket.assigned_group === "admin" ? "Admin" : "Support"} group` : "Not assigned"}</dd></div>
+          </dl>
           {scope === "platform" && can("tickets.manage") ? <label className="support-filter">Assigned group<select value={ticket.assigned_group || ""} disabled={busy}
             onChange={event => void act(() => supportRequest<Ticket>(scope, `/tickets/${ticket.id}/comments`, { method: "POST", body: JSON.stringify({ assigned_group: event.target.value || null, change_group: true }) }))}>
             <option value="">Unassigned</option><option value="support">Support</option><option value="admin">Admin</option></select></label> : null}
-        </header>
-        <ol className="support-comments">{(ticket.comments || []).map(comment => <li key={comment.id} className={`comment-${comment.author_kind}`}>
+        </section>
+        <h4 className="support-comments-title">Comments ({comments.filter(comment => comment.author_kind !== "system").length})</h4>
+        {!comments.length ? <p className="social-caption">No comments yet.</p> : null}
+        <ol className="support-comments">{comments.map(comment => <li key={comment.id} className={`comment-${comment.author_kind}`}>
           <small>{comment.author_kind === "system" ? "Update" : comment.author_kind === "platform" ? `${comment.author_name} · Tenali team` : comment.author_name} · {when(comment.created_at)}</small>
           <p>{comment.body}</p></li>)}</ol>
         {canComment ? <form className="ops-form support-compose" onSubmit={submitReply}>
@@ -202,7 +246,7 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
             {(Object.keys(STATUS_LABELS) as TicketStatus[]).filter(status => status !== ticket.status).map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}</select></label> : null}
           <button className="btn" disabled={busy || (!reply.body.trim() && !reply.status)}><Send size={15} />Send</button>
         </form> : <p className="social-caption">{scope === "tenant" ? "This ticket is closed." : "Your role can read tickets but not comment."}</p>}
-      </article> : <p className="social-caption support-thread-empty">Choose a ticket to read the thread.</p>}
+      </article> : <p className="support-thread-empty">Choose a ticket on the left to read its overview and comments.</p>}
     </div>
   </section>;
 }
@@ -214,6 +258,7 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
   const selected = params.get("query") || "";
   const [filter, setFilter] = useState<"" | "open" | "closed">("open");
   const [items, setItems] = useState<Query[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState<Query | null>(null);
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState({ subject: "", body: "" });
@@ -224,12 +269,14 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
   const canReply = scope === "tenant" || permissions.includes("queries.reply");
   const canClose = scope === "tenant" || permissions.includes("queries.close");
   const fail = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
-  const loadList = useCallback(() => supportRequest<{ items: Query[] }>(scope, `/queries${filter ? `?status=${filter}` : ""}`).then(result => setItems(result.items)).catch(fail), [scope, filter]);
+  const loadList = useCallback(() => supportRequest<{ items: Query[] }>(scope, `/queries${filter ? `?status=${filter}` : ""}`).then(result => { setItems(result.items); setLoaded(true); }).catch(fail), [scope, filter]);
   useEffect(() => { void loadList(); }, [loadList]);
+  const loadQuery = useCallback(() => selected ? supportRequest<Query>(scope, `/queries/${selected}`).then(setQuery) : Promise.resolve(), [scope, selected]);
   useEffect(() => {
     if (!selected) { setQuery(null); return; }
-    void supportRequest<Query>(scope, `/queries/${selected}`).then(setQuery).catch(fail);
-  }, [scope, selected]);
+    void loadQuery().catch(fail);
+  }, [selected, loadQuery]);
+  usePolling(() => Promise.all([loadList(), loadQuery().catch(() => undefined)]));
   useEffect(() => { end.current?.scrollIntoView?.({ block: "nearest" }); }, [query?.messages?.length]);
   const select = (id: string) => { const next = new URLSearchParams(params); if (id) next.set("query", id); else next.delete("query"); setParams(next); };
   const act = async (work: () => Promise<Query>) => {
@@ -261,7 +308,7 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}
     <div className="support-panel-head">
       <label className="support-filter">Show<select value={filter} onChange={event => setFilter(event.target.value as "" | "open" | "closed")}>
-        <option value="open">Open</option><option value="closed">Closed</option><option value="">All</option></select></label>
+        <option value="open">Open queries</option><option value="closed">Closed queries</option><option value="">All queries</option></select></label>
       {scope === "tenant" ? <button type="button" className="btn" onClick={() => setRaising(!raising)}><MessageSquarePlus size={15} />New query</button> : null}
     </div>
     {raising ? <form className="ops-form ops-card support-compose" onSubmit={raise}>
@@ -279,11 +326,12 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
           <span className={`platform-status ticket-${item.status}`}>{item.status === "open"
             ? item.last_from && item.last_from !== scope ? "Awaiting your reply" : "Open" : "Closed"}</span>
         </button></li>)}
-        {!items.length ? <li><p className="social-caption">No {filter ? `${filter} ` : ""}queries.</p></li> : null}</ul>
+        {!loaded ? <li className="support-empty"><p>Loading queries?</p></li> : !items.length ? <li className="support-empty"><p>No {filter ? `${filter} ` : ""}queries.{scope === "tenant" && filter !== "closed" ? " Use New query to ask the Tenali team anything." : ""}</p></li> : null}</ul>
       {query ? <article className="ops-card support-thread query-chat" aria-label={`Query Q-${query.query_number}`}>
-        <header><h3>Q-{query.query_number} · {query.subject}</h3>
-          <p className="social-caption">{scope === "platform" ? `${query.company_name} · ` : ""}{query.origin === "announcement" ? "Announcement from the Tenali team" : `Raised by ${query.created_by_name}`} · <span className={`platform-status ticket-${query.status}`}>{query.status === "open" ? "Open" : "Closed"}</span></p>
-          {query.status === "open" && canClose ? <button type="button" className="btn light" disabled={busy} onClick={close}><Lock size={15} />Close query</button> : null}
+        <header className="support-thread-head"><div><span className="support-thread-number">Q-{query.query_number}</span><h3>{query.subject}</h3>
+          <p className="social-caption">{scope === "platform" ? `${query.company_name} · ` : ""}{query.origin === "announcement" ? "Announcement from the Tenali team" : `Raised by ${query.created_by_name}`} · {when(query.created_at)}</p></div>
+          <div className="support-thread-actions"><span className={`platform-status ticket-${query.status}`}>{query.status === "open" ? "Open" : "Closed"}</span>
+          {query.status === "open" && canClose ? <button type="button" className="btn light" disabled={busy} onClick={close}><Lock size={15} />Close query</button> : null}</div>
         </header>
         <ol className="query-messages">{(query.messages || []).map(item => <li key={item.id} className={item.author_kind === "system" ? "query-system" : mine(item.author_kind) ? "query-mine" : "query-theirs"}>
           {item.author_kind === "system" ? <small>{item.body} · {when(item.created_at)}</small> : <>
@@ -298,7 +346,7 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
               onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
             <button className="btn" disabled={busy || !message.trim()} aria-label="Send message"><Send size={15} />Send</button>
           </form> : <p className="social-caption">Your role can read queries but not reply.</p>}
-      </article> : <p className="social-caption support-thread-empty">Choose a query to open the conversation.</p>}
+      </article> : <p className="support-thread-empty">Choose a query on the left to open the conversation.</p>}
     </div>
   </section>;
 }

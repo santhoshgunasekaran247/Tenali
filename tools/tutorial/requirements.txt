@@ -1,0 +1,7 @@
+edge-tts==7.4.2
+fpdf2==2.9.0
+imageio-ffmpeg==0.8.2
+numpy==2.5.5
+pillow==13.0.0
+playwright==1.65.3
+python-dotenv

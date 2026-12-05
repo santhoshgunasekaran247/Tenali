@@ -1,0 +1,833 @@
+{
+  "id": "detailed",
+  "title": "Tenali step-by-step guide",
+  "summary": "Every part of Tenali explained in simple English: setting up, products, buying, selling, money, accounts, your online shop, AI and getting help.",
+  "video": "/tutorials/tenali-guide.mp4",
+  "poster": "/tutorials/tenali-guide-poster.jpg",
+  "captions": "/tutorials/tenali-guide.vtt",
+  "chaptersTrack": "/tutorials/tenali-guide-chapters.vtt",
+  "pdf": "/tutorials/tenali-user-guide.pdf",
+  "duration": 763.0,
+  "chapters": [
+    {
+      "title": "Getting started",
+      "summary": "Set up your business, stores and team.",
+      "start": 0.0,
+      "steps": [
+        {
+          "id": "welcome",
+          "title": "Welcome to the Tenali guide",
+          "screen": null,
+          "points": [
+            "Set up your business",
+            "Add products and contacts",
+            "Buy, sell and collect money",
+            "Keep your books without stress"
+          ],
+          "narration": "Welcome to the Tenali step-by-step guide. We will set up a business, add products, buy and sell, collect money and keep the books, one screen at a time. Pause whenever you like and follow along in your own workspace.",
+          "explain": [
+            "This guide follows a sample shop called Lakshmi Home Store. The names and numbers you see are examples only.",
+            "Some features, such as accounting, the online shop and AI, need to be switched on for your business."
+          ],
+          "how": [],
+          "start": 0.0,
+          "end": 18.0
+        },
+        {
+          "id": "portal",
+          "title": "Find your way around",
+          "screen": "/portal",
+          "menu": "My Workspace > Operations Portal",
+          "narration": "This is the portal home. The menu on the left is grouped into Operations for buying and selling, Accounting for money and books, Admin for owners and administrators, and My Workspace for your notifications, account and help. The bell at the top shows unread notifications.",
+          "explain": [
+            "You only see the screens your role allows. Owners and administrators see everything.",
+            "Click any tile or menu item to open that screen. Use the browser's back button to return."
+          ],
+          "how": [
+            "Sign in with your email or Google account.",
+            "Pick a screen from the left menu or a tile on the portal home.",
+            "Click the bell at the top to read new notifications."
+          ],
+          "start": 18.0,
+          "end": 40.0
+        },
+        {
+          "id": "company",
+          "title": "Your business details",
+          "screen": "/portal/company",
+          "menu": "Admin > Company Setup",
+          "narration": "Company Setup holds your business name, address, phone number and logo. If you are registered for GST, enter your GST number here. If your sales are below the GST limit, switch GST registration off and Tenali prints a Bill of Supply instead of a tax invoice.",
+          "explain": [
+            "These details are printed on every invoice, so check the spelling and address carefully.",
+            "Your GST number decides whether Tenali adds GST to your bills."
+          ],
+          "how": [
+            "Open Admin, then Company Setup.",
+            "Enter your business name, address and phone number.",
+            "Enter your GST number, or turn off GST registration if you are not registered.",
+            "Upload your logo and press Save."
+          ],
+          "start": 40.0,
+          "end": 62.0
+        },
+        {
+          "id": "stores",
+          "title": "Stores and warehouses",
+          "screen": "/portal/stores",
+          "menu": "Admin > Stores & Warehouses",
+          "narration": "Add each shop or godown in Stores and Warehouses. Every store keeps its own stock and its own cash drawer, so you always know what is kept where.",
+          "explain": [
+            "Your first store is created for you when you sign up. Add more stores only if you have more than one location."
+          ],
+          "how": [
+            "Open Admin, then Stores & Warehouses.",
+            "Press Add store and enter a short code and a name.",
+            "Choose the state, so Tenali can work out the right GST."
+          ],
+          "start": 62.0,
+          "end": 75.0
+        },
+        {
+          "id": "team",
+          "title": "Users and roles",
+          "screen": "/portal/team",
+          "menu": "Admin > Users & Roles",
+          "narration": "In Users and Roles, add each member of your staff with their email address and choose their role. Under Roles and permissions, tick which screens each role can view, add to, change or delete. A billing clerk might only see Sales, while your accountant sees the Accounting menu.",
+          "explain": [
+            "Owners and administrators can do everything. Give other people only the access they need.",
+            "You can change or remove someone's access at any time."
+          ],
+          "how": [
+            "Open Admin, then Users & Roles.",
+            "Under Add a person, enter their name and email address and choose a role.",
+            "Under Roles & permissions, tick the screens that role may use.",
+            "Save. They can now sign in to your business."
+          ],
+          "start": 75.0,
+          "end": 97.0
+        }
+      ]
+    },
+    {
+      "title": "Products and contacts",
+      "summary": "GST codes, categories, products, bulk upload and contacts.",
+      "start": 97.0,
+      "steps": [
+        {
+          "id": "hsn",
+          "title": "GST codes (HSN)",
+          "screen": "/portal/masters/hsn",
+          "menu": "Operations > HSN / GST",
+          "narration": "Each kind of product has an HSN code that decides its GST rate. Add the codes you use once in HSN and GST, and every product with that code picks up the right rate automatically.",
+          "explain": [
+            "Your supplier's bill usually shows the HSN code for each item. Ask your accountant if you are unsure."
+          ],
+          "how": [
+            "Open Operations, then HSN / GST.",
+            "Press Add, enter the HSN code, a short description and the GST rate.",
+            "Save. Use this code when you add products."
+          ],
+          "start": 97.0,
+          "end": 113.0
+        },
+        {
+          "id": "categories",
+          "title": "Brands and categories",
+          "screen": "/portal/masters/categories",
+          "menu": "Operations > Categories",
+          "narration": "Categories and Brands group your products, such as Kitchen, Pooja items or Home linen. They make products easier to find at the billing counter and in your online shop.",
+          "explain": [
+            "Categories are optional, but they help your customers browse your online shop."
+          ],
+          "how": [
+            "Open Operations, then Categories or Brands.",
+            "Press Add and type a name.",
+            "Choose the category or brand when you add a product."
+          ],
+          "start": 113.0,
+          "end": 128.0
+        },
+        {
+          "id": "inventory",
+          "title": "Products and stock",
+          "screen": "/portal/inventory",
+          "menu": "Operations > Product Inventory",
+          "narration": "Product Inventory is your catalogue. Add a product with its name, selling price, HSN code and the level at which you want a reorder reminder. The stock column shows what you have in each store, and low stock is highlighted.",
+          "explain": [
+            "You do not type stock numbers by hand. Stock goes up when you record a purchase and down when you make a sale.",
+            "Mark your popular items as best sellers to show them first in your online shop."
+          ],
+          "how": [
+            "Open Operations, then Product Inventory.",
+            "Press Add product.",
+            "Enter the name, selling price, HSN code and reorder level.",
+            "Save. Record a purchase to bring the item into stock."
+          ],
+          "start": 128.0,
+          "end": 147.0
+        },
+        {
+          "id": "bulk-upload",
+          "title": "Bulk upload from Excel",
+          "screen": "/portal/bulk-upload",
+          "menu": "Operations > Bulk Upload",
+          "narration": "Bulk Upload saves hours of typing. Choose what you want to upload, such as products or contacts, and download its Excel template. Fill in one row per item and upload the file. Tenali checks every row first and shows exactly which cells need fixing. Nothing is saved until the whole file is correct.",
+          "explain": [
+            "Always download a fresh template, because the template always matches the latest version of the app.",
+            "Tenali AI can also turn a catalogue or price list into a filled template for you."
+          ],
+          "how": [
+            "Open Operations, then Bulk Upload.",
+            "Choose the type of upload and press Download template.",
+            "Fill in the Excel file. Keep the column headings as they are.",
+            "Upload the file and read the check results.",
+            "Fix any rows shown in red, upload again, then confirm."
+          ],
+          "start": 147.0,
+          "end": 173.0
+        },
+        {
+          "id": "contacts",
+          "title": "Customers and suppliers",
+          "screen": "/portal/parties",
+          "menu": "Operations > Contacts",
+          "narration": "Contacts keeps your customers and suppliers together. Save the name, phone number, address and GST number once, and Tenali fills them in on every bill and purchase.",
+          "explain": [
+            "A walk-in customer does not need a contact. Add contacts for people who buy on credit or need a GST invoice."
+          ],
+          "how": [
+            "Open Operations, then Contacts.",
+            "Press Add contact and choose Customer or Supplier.",
+            "Enter the name, phone number and address, and the GST number if they have one.",
+            "Save."
+          ],
+          "start": 173.0,
+          "end": 188.0
+        }
+      ]
+    },
+    {
+      "title": "Buying stock",
+      "summary": "Purchase bills, store requests and returns to suppliers.",
+      "start": 188.0,
+      "steps": [
+        {
+          "id": "purchases",
+          "title": "Record a purchase bill",
+          "screen": "/portal/purchases",
+          "menu": "Operations > Purchases",
+          "narration": "When goods arrive, open Purchases and record the supplier's bill. Choose the supplier, the store receiving the goods, and add each product with its quantity and cost. Enter the GST exactly as printed on the bill. Your stock goes up, and the amount you owe the supplier is tracked until you pay.",
+          "explain": [
+            "If you are GST-registered, the GST you pay on purchases can usually be claimed back. If not, Tenali adds it to the cost of the goods.",
+            "If you paid the supplier straight away, record the payment from the right cash or bank account."
+          ],
+          "how": [
+            "Open Operations, then Purchases, and press New purchase.",
+            "Choose the supplier and the store receiving the goods.",
+            "Enter the supplier's bill number and date.",
+            "Add each product with quantity and cost.",
+            "Enter the GST from the bill, check the total and save."
+          ],
+          "start": 188.0,
+          "end": 212.0
+        },
+        {
+          "id": "purchase-requests",
+          "title": "Store purchase requests",
+          "screen": "/portal/purchase-requests",
+          "menu": "Operations > Store Purchase Requests",
+          "narration": "If you have more than one store, branch staff can ask for stock in Store Purchase Requests. The owner sees every request in one list and can approve it, buy the goods or move them from another store.",
+          "explain": [
+            "This keeps a record of who asked for what, and when."
+          ],
+          "how": [
+            "Open Operations, then Store Purchase Requests.",
+            "Under Ask to buy something, choose the store and products, then press Send request.",
+            "The owner or administrator approves it, buys the goods and links the purchase bill."
+          ],
+          "start": 212.0,
+          "end": 228.0
+        },
+        {
+          "id": "purchase-returns",
+          "title": "Return goods to a supplier",
+          "screen": "/portal/accounting/purchase-returns",
+          "menu": "Accounting > Purchase Returns",
+          "narration": "If goods are faulty or extra, send them back with Purchase Returns. Choose the original purchase bill and the items going back. Your stock goes down, and the amount you owe the supplier goes down too.",
+          "explain": [
+            "Always start from the original purchase, so the cost and GST are reversed correctly."
+          ],
+          "how": [
+            "Open Accounting, then Purchase Returns.",
+            "Find the original purchase bill.",
+            "Enter the quantity of each item being returned.",
+            "Check the amount and confirm."
+          ],
+          "start": 228.0,
+          "end": 245.0
+        }
+      ]
+    },
+    {
+      "title": "Selling",
+      "summary": "Bills, online orders, sales returns and refunds.",
+      "start": 245.0,
+      "steps": [
+        {
+          "id": "billing",
+          "title": "Make a bill",
+          "screen": "/portal/billing",
+          "menu": "Operations > Sales & Quotations",
+          "narration": "Sales and Quotations is your billing counter. Choose the customer, add products by name, and check the quantities and prices. Then choose how the customer paid: cash, UPI, card, or on credit to pay later. Save, and print or share the invoice.",
+          "explain": [
+            "A quotation is a price offer. It does not change stock until you turn it into a bill.",
+            "If the customer pays part now and the rest later, enter the amount received. The balance goes to Customer Collections."
+          ],
+          "how": [
+            "Open Operations, then Sales & Quotations, and press New bill.",
+            "Choose the customer, or use a walk-in customer.",
+            "Add products and check quantity and price.",
+            "Choose the payment method and the amount received.",
+            "Save, then print or share the invoice."
+          ],
+          "start": 245.0,
+          "end": 267.0
+        },
+        {
+          "id": "online-orders",
+          "title": "Online orders",
+          "screen": "/portal/checkout",
+          "menu": "Operations > Online Orders",
+          "narration": "Orders from your online shop arrive in Online Orders. Check each order, pack it, and mark it as shipped or ready for pickup. The customer is kept informed, and the stock is reduced from the store that sends the goods.",
+          "explain": [
+            "Online checkout works once you have set up payments and delivery in Admin."
+          ],
+          "how": [
+            "Open Operations, then Online Orders.",
+            "Under Manage orders, open a new order and check the items and address.",
+            "Approve, dispatch and mark the order as collected or delivered."
+          ],
+          "start": 267.0,
+          "end": 285.0
+        },
+        {
+          "id": "sales-returns",
+          "title": "Customer returns",
+          "screen": "/portal/accounting/returns",
+          "menu": "Accounting > Sales Returns",
+          "narration": "When a customer brings goods back, use Sales Returns. Pick the original bill and the items returned. The goods come back into stock, and you choose whether to refund the money or reduce what the customer owes.",
+          "explain": [
+            "Starting from the original bill makes sure the price and GST are reversed exactly."
+          ],
+          "how": [
+            "Open Accounting, then Sales Returns.",
+            "Find the original bill.",
+            "Enter the quantity returned for each item.",
+            "Choose how the customer is paid back and confirm."
+          ],
+          "start": 285.0,
+          "end": 303.0
+        },
+        {
+          "id": "refunds",
+          "title": "Refunds",
+          "screen": "/portal/settlements/refunds",
+          "menu": "Accounting > Refunds",
+          "narration": "Refunds shows money you have to give back to customers, for example after a return or a cancelled online order. Record the refund from the right cash, bank or UPI account so your balances stay correct.",
+          "explain": [
+            "Online payments are usually refunded through the same payment provider."
+          ],
+          "how": [
+            "Open Accounting, then Refunds.",
+            "Choose the refund that is waiting.",
+            "Choose the account the money goes out from and confirm."
+          ],
+          "start": 303.0,
+          "end": 320.0
+        }
+      ]
+    },
+    {
+      "title": "Money in and out",
+      "summary": "Cash and bank, expenses, collections, card settlements and borrowing.",
+      "start": 320.0,
+      "steps": [
+        {
+          "id": "cash-bank",
+          "title": "Cash, bank and UPI",
+          "screen": "/portal/accounts",
+          "menu": "Accounting > Cash & Bank",
+          "narration": "Cash and Bank lists your cash drawers, bank accounts and UPI. Each one shows its running balance and every rupee that came in or went out. Use Record Transaction to move money between accounts, for example when you deposit the day's cash in the bank.",
+          "explain": [
+            "UPI payments usually reach your bank directly. Tenali keeps them in a UPI account so you can match them with your bank statement."
+          ],
+          "how": [
+            "Open Accounting, then Cash & Bank.",
+            "Check the balance of each account.",
+            "Use Record Transaction to move money between your own accounts."
+          ],
+          "start": 320.0,
+          "end": 341.0
+        },
+        {
+          "id": "expenses",
+          "title": "Expenses",
+          "screen": "/portal/business-payments",
+          "menu": "Accounting > Expenses",
+          "narration": "Record shop expenses such as rent, electricity, salaries or tea for staff in Expenses. Choose which account the money came from and write a short reason. Expenses reduce your profit, exactly as they should.",
+          "explain": [
+            "Keep the bill or receipt for every expense, in case you need it later."
+          ],
+          "how": [
+            "Open Accounting, then Expenses.",
+            "Press New expense.",
+            "Enter the amount, the reason and the account the money came from.",
+            "Save."
+          ],
+          "start": 341.0,
+          "end": 360.0
+        },
+        {
+          "id": "collections",
+          "title": "Collect money from customers",
+          "screen": "/portal/receivables",
+          "menu": "Accounting > Customer Collections",
+          "narration": "Customer Collections lists every bill that is not fully paid, with how many days it has been waiting. When a customer pays, open the bill, enter the amount and the account it was paid into. Part payments are fine.",
+          "explain": [
+            "The oldest unpaid bills are shown first, so you know whom to call."
+          ],
+          "how": [
+            "Open Accounting, then Customer Collections.",
+            "Find the customer's bill.",
+            "Press Record payment, enter the amount and choose the account.",
+            "Save. The balance updates straight away."
+          ],
+          "start": 360.0,
+          "end": 378.0
+        },
+        {
+          "id": "card-settlements",
+          "title": "Card and online payment settlements",
+          "screen": "/portal/accounting/card-settlements",
+          "menu": "Accounting > Card & Online Payment Settlements",
+          "narration": "Card machines and online payment providers pay you a few days later, after taking a small fee. In Card and Online Payment Settlements, record the amount that actually reached your bank. Tenali records the fee as an expense, so the books match your bank statement.",
+          "explain": [
+            "Online shop payments through Razorpay and cash on delivery are tracked in their own clearing accounts until they reach your bank."
+          ],
+          "how": [
+            "Open Accounting, then Card & Online Payment Settlements.",
+            "Choose the payments that were settled.",
+            "Enter the amount received in the bank and confirm."
+          ],
+          "start": 378.0,
+          "end": 399.0
+        },
+        {
+          "id": "borrowing",
+          "title": "Borrowing and lending",
+          "screen": "/portal/settlements",
+          "menu": "Accounting > Borrowing & Lending",
+          "narration": "Borrowing and Lending tracks loans, such as money borrowed from a bank or a relative, or money you lent to someone. Record each payment and Tenali keeps the remaining balance.",
+          "explain": [
+            "Loans are not income or expense. Keeping them here keeps your profit figure correct."
+          ],
+          "how": [
+            "Open Accounting, then Borrowing & Lending.",
+            "Add the loan with the person or bank and the amount.",
+            "Record each repayment as it happens."
+          ],
+          "start": 399.0,
+          "end": 414.0
+        }
+      ]
+    },
+    {
+      "title": "Keeping the books",
+      "summary": "Opening the books, daily close, write-offs and reports.",
+      "start": 414.0,
+      "steps": [
+        {
+          "id": "guide",
+          "title": "Accounting getting-started guide",
+          "screen": "/portal/accounting/guide",
+          "menu": "Accounting > Getting Started Guide",
+          "narration": "New to accounting? The Getting Started Guide explains each accounting screen in everyday words and tells you what to do first.",
+          "explain": [
+            "You never need to know debit and credit. Tenali makes the accounting entries for you."
+          ],
+          "how": [
+            "Open Accounting, then Getting Started Guide.",
+            "Read the short steps in order."
+          ],
+          "start": 414.0,
+          "end": 425.0
+        },
+        {
+          "id": "bank-accounts",
+          "title": "Opening balances",
+          "screen": "/portal/accounting/bank-accounts",
+          "menu": "Accounting > Bank Accounts Setup & Opening Balances",
+          "narration": "Before you start, tell Tenali how much money you already have. In Bank Accounts Setup and Opening Balances, add your bank accounts and enter the balance in each one and in your cash drawer on the day you begin.",
+          "explain": [
+            "Use the balance from your bank passbook or statement on your starting date."
+          ],
+          "how": [
+            "Open Accounting, then Bank Accounts Setup & Opening Balances.",
+            "Add each bank account.",
+            "Enter the opening balance for each account and your cash.",
+            "Save."
+          ],
+          "start": 425.0,
+          "end": 442.0
+        },
+        {
+          "id": "gl-setup",
+          "title": "Open the books",
+          "screen": "/portal/general-ledger",
+          "menu": "Accounting > Accounting Setup & Checks",
+          "narration": "Accounting Setup and Checks opens your books. Tenali creates all the standard accounts for you, including clearing accounts for Razorpay and cash on delivery, then checks that everything is ready. After this, every sale, purchase and payment goes into the books automatically.",
+          "explain": [
+            "You only open the books once. Tenali shows a clear message if anything needs fixing first."
+          ],
+          "how": [
+            "Open Accounting, then Accounting Setup & Checks.",
+            "Follow the steps on the screen to open the books.",
+            "Fix anything the checks point out."
+          ],
+          "start": 442.0,
+          "end": 464.0
+        },
+        {
+          "id": "accounting-dashboard",
+          "title": "The accounting dashboard",
+          "screen": "/portal/accounting",
+          "menu": "Accounting > Accounting Dashboard",
+          "narration": "The Accounting Dashboard shows four key numbers: money available in cash and bank, what customers owe you, what you owe suppliers, and your profit or loss this year. Below them, Needs your attention lists anything waiting, such as GST due or bills to collect.",
+          "explain": [
+            "If everything is in order, the dashboard simply says All clear."
+          ],
+          "how": [
+            "Open Accounting, then Accounting Dashboard.",
+            "Read the four key numbers.",
+            "Click any item in Needs your attention to deal with it."
+          ],
+          "start": 464.0,
+          "end": 485.0
+        },
+        {
+          "id": "store-close",
+          "title": "Close the day",
+          "screen": "/portal/accounting/store-close",
+          "menu": "Accounting > Store Daily Close",
+          "narration": "At the end of each day, open Store Daily Close for each shop. Count the cash in the drawer and enter it. Tenali compares it with the cash sales, shows any difference, and posts the day's sales to the books as one summary entry. UPI and card payments go to their own accounts.",
+          "explain": [
+            "Close each day before you start the next one, so the books stay up to date.",
+            "If the cash count is short or extra, write a short note explaining why."
+          ],
+          "how": [
+            "Open Accounting, then Store Daily Close.",
+            "Choose the store and the date.",
+            "Count the cash and enter the amount.",
+            "Check the difference, if any, and confirm the close."
+          ],
+          "start": 485.0,
+          "end": 509.0
+        },
+        {
+          "id": "write-offs",
+          "title": "Damaged or lost stock",
+          "screen": "/portal/accounting/stock-writeoffs",
+          "menu": "Accounting > Stock Write-offs",
+          "narration": "If goods are damaged, expired or lost, remove them with Stock Write-offs. Choose the product and quantity and give a reason. Stock goes down, and the loss is shown honestly in your profit report.",
+          "explain": [
+            "Do not delete products to remove damaged stock. A write-off keeps a proper record."
+          ],
+          "how": [
+            "Open Accounting, then Stock Write-offs.",
+            "Choose the store, the product and the quantity.",
+            "Give a reason and confirm."
+          ],
+          "start": 509.0,
+          "end": 526.0
+        },
+        {
+          "id": "vouchers",
+          "title": "Journal entries and day book",
+          "screen": "/portal/accounting/vouchers",
+          "menu": "Accounting > Journal Entries & Day Book",
+          "narration": "The Day Book lists every accounting entry, day by day. Your accountant can also add a manual journal entry here for special cases, such as a year-end adjustment.",
+          "explain": [
+            "Most people never need a manual entry. Everyday work creates the entries for you."
+          ],
+          "how": [
+            "Open Accounting, then Journal Entries & Day Book.",
+            "Choose a date range to see the entries."
+          ],
+          "start": 526.0,
+          "end": 541.0
+        },
+        {
+          "id": "statements",
+          "title": "Profit and balance sheet",
+          "screen": "/portal/accounting/statements",
+          "menu": "Accounting > Balance Sheet & Profit",
+          "narration": "Balance Sheet and Profit shows how much you earned, what you spent, and what your business owns and owes, for any period you choose. It is always up to date.",
+          "explain": [
+            "Profit is your sales, minus the cost of goods sold, minus your expenses."
+          ],
+          "how": [
+            "Open Accounting, then Balance Sheet & Profit.",
+            "Choose the period.",
+            "Read the profit report and balance sheet."
+          ],
+          "start": 541.0,
+          "end": 555.0
+        },
+        {
+          "id": "ledgers",
+          "title": "Ledgers and chart of accounts",
+          "screen": "/portal/accounting/ledgers",
+          "menu": "Accounting > Ledgers",
+          "narration": "Ledgers shows every entry for one account, such as a supplier or your bank. The Chart of Accounts lists all your accounts in groups. These are mainly for your accountant.",
+          "explain": [
+            "You can look at these screens safely. They are view only."
+          ],
+          "how": [
+            "Open Accounting, then Ledgers.",
+            "Choose an account and a period."
+          ],
+          "start": 555.0,
+          "end": 570.0
+        },
+        {
+          "id": "reports",
+          "title": "Reports and exports",
+          "screen": "/portal/reports",
+          "menu": "Accounting > Reports & Exports",
+          "narration": "Reports and Exports gives you sales, purchase, stock and GST registers for any period, and lets you export them as files to share with your accountant or use for GST filing.",
+          "explain": [
+            "Choose the dates you need before you download."
+          ],
+          "how": [
+            "Open Accounting, then Reports & Exports.",
+            "Set the period filters.",
+            "Choose a report and export it."
+          ],
+          "start": 570.0,
+          "end": 585.0
+        }
+      ]
+    },
+    {
+      "title": "Your online shop",
+      "summary": "Design, payments and delivery, domain, policies and online customers.",
+      "start": 585.0,
+      "steps": [
+        {
+          "id": "storefront",
+          "title": "Design your online shop",
+          "screen": "/portal/storefront-design",
+          "menu": "Admin > Storefront Design",
+          "narration": "Storefront Design turns your product list into your own website. Pick a design, set your colours, add banners and choose which product groups appear on the home page. Preview the shop before you switch it on.",
+          "explain": [
+            "Only products you choose to show appear online. Prices and stock come from the same product list you use at the counter."
+          ],
+          "how": [
+            "Open Admin, then Storefront Design.",
+            "Choose a design and your colours.",
+            "Add banners and choose the sections to show.",
+            "Preview, then switch the shop on."
+          ],
+          "start": 585.0,
+          "end": 602.0
+        },
+        {
+          "id": "checkout-setup",
+          "title": "Payments and delivery",
+          "screen": "/portal/checkout-setup",
+          "menu": "Admin > Payments & Delivery Setup",
+          "narration": "To take orders online, connect Razorpay for online payments, and choose cash on delivery, Shiprocket, your own courier or store pickup. Customers can also send a WhatsApp enquiry list without paying online.",
+          "explain": [
+            "You need your own Razorpay or Shiprocket account to connect them."
+          ],
+          "how": [
+            "Open Admin, then Payments & Delivery Setup.",
+            "Connect Razorpay if you want online payments.",
+            "Choose the delivery options you offer.",
+            "Save."
+          ],
+          "start": 602.0,
+          "end": 620.0
+        },
+        {
+          "id": "domains",
+          "title": "Your own domain",
+          "screen": "/portal/domains",
+          "menu": "Admin > Storefront Domains",
+          "narration": "Already own a web address? Connect it in Storefront Domains, and customers can reach your shop at your own name.",
+          "explain": [
+            "You will need to add a small record at the company where you bought the domain. The screen shows exactly what to add."
+          ],
+          "how": [
+            "Open Admin, then Storefront Domains.",
+            "Enter your domain name.",
+            "Follow the instructions to update your domain settings."
+          ],
+          "start": 620.0,
+          "end": 631.0
+        },
+        {
+          "id": "policies",
+          "title": "Store policies",
+          "screen": "/portal/policies",
+          "menu": "Admin > Store Policies",
+          "narration": "Store Policies holds your returns, shipping, privacy and terms pages. Customers can read them in your online shop before they order.",
+          "explain": [
+            "Clear policies build trust and are required by payment providers."
+          ],
+          "how": [
+            "Open Admin, then Store Policies.",
+            "Edit each policy in simple words.",
+            "Save."
+          ],
+          "start": 631.0,
+          "end": 644.0
+        }
+      ]
+    },
+    {
+      "title": "Tenali AI",
+      "summary": "Ask questions and prepare drafts in plain English.",
+      "start": 644.0,
+      "steps": [
+        {
+          "id": "ai",
+          "title": "Ask Tenali AI",
+          "screen": "/portal/ai",
+          "menu": "Tenali AI",
+          "narration": "Tenali AI answers questions about your business in plain English, such as which products are running low or who owes you money. It can read a supplier bill and prepare a draft purchase, or turn a catalogue into a bulk upload file. You always review and confirm before anything is saved.",
+          "explain": [
+            "AI help needs to be switched on for your business.",
+            "AI can make mistakes, so always check the draft before you save it."
+          ],
+          "how": [
+            "Open Tenali AI.",
+            "Type your question or attach a bill or catalogue.",
+            "Read the answer or the draft.",
+            "Confirm only when the details are correct."
+          ],
+          "start": 644.0,
+          "end": 667.0
+        }
+      ]
+    },
+    {
+      "title": "Help and support",
+      "summary": "Notifications, queries, tickets, audit and your account.",
+      "start": 667.0,
+      "steps": [
+        {
+          "id": "notifications",
+          "title": "Notifications",
+          "screen": "/portal/notifications",
+          "menu": "My Workspace > Notifications",
+          "narration": "The bell at the top shows how many notifications you have not read. Owners and administrators can also post a notice for everyone in the business, and delete old notices.",
+          "explain": [
+            "New notifications pop up for a few seconds and then close by themselves."
+          ],
+          "how": [
+            "Click the bell to see unread notifications.",
+            "Open Notifications to see all of them.",
+            "Owners and administrators can write a title and message and press Post notice."
+          ],
+          "start": 667.0,
+          "end": 682.0
+        },
+        {
+          "id": "queries",
+          "title": "Ask the Tenali team",
+          "screen": "/portal/queries",
+          "menu": "Admin > Queries",
+          "narration": "Owners and administrators can raise a query to the Tenali team. It works like a chat: write your question, and the reply appears in the same conversation, updating by itself. If you do not reply for two days after the team answers, the query closes. You can always start a new one.",
+          "explain": [
+            "Only your business can see your queries."
+          ],
+          "how": [
+            "Open Admin, then Queries.",
+            "Press New query, write a subject and your question, and press Send.",
+            "Read replies in the same conversation and answer if needed.",
+            "Press Close query once your question is answered."
+          ],
+          "start": 682.0,
+          "end": 706.0
+        },
+        {
+          "id": "tickets",
+          "title": "Tickets",
+          "screen": "/portal/support",
+          "menu": "Admin > Tickets",
+          "narration": "When the Tenali team works on something for your business, they open a ticket. Tickets shows an overview of the issue, its status from Open to Closed, and every comment, so you can follow the progress.",
+          "explain": [
+            "You receive a notification whenever a ticket is opened or updated."
+          ],
+          "how": [
+            "Open Admin, then Tickets.",
+            "Click a ticket to read the overview and comments.",
+            "Add a comment and press Send if the team needs more information."
+          ],
+          "start": 706.0,
+          "end": 722.0
+        },
+        {
+          "id": "audit",
+          "title": "Audit events",
+          "screen": "/portal/audit",
+          "menu": "Admin > Audit Events",
+          "narration": "Audit Events records who did what and when, such as who changed a price or deleted a bill. It helps you keep your business safe.",
+          "explain": [
+            "Audit records cannot be edited or deleted."
+          ],
+          "how": [
+            "Open Admin, then Audit Events.",
+            "Filter by date, person or type of change."
+          ],
+          "start": 722.0,
+          "end": 734.0
+        },
+        {
+          "id": "account",
+          "title": "Your account",
+          "screen": "/portal/account",
+          "menu": "My Workspace > My Account",
+          "narration": "My Account holds your own name, sign-in details and the businesses you belong to. If you run more than one business, you can create a new workspace from My Workspace.",
+          "explain": [
+            "Each workspace has its own products, stock and books."
+          ],
+          "how": [
+            "Open My Workspace, then My Account.",
+            "Update your details and save."
+          ],
+          "start": 734.0,
+          "end": 748.0
+        },
+        {
+          "id": "thanks",
+          "title": "You are ready",
+          "screen": null,
+          "points": [
+            "Help & Guides is always in My Workspace",
+            "Raise a query any time",
+            "Watch any chapter again"
+          ],
+          "narration": "You are ready to run your business with Tenali. Come back to Help and Guides whenever you need a reminder, and raise a query if you get stuck. Thank you for choosing Tenali.",
+          "explain": [
+            "Thank you for choosing Tenali."
+          ],
+          "how": [],
+          "start": 748.0,
+          "end": 763.0
+        }
+      ]
+    }
+  ]
+}

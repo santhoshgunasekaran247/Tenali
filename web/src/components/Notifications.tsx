@@ -1,12 +1,12 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-type Notice = { id: string; tone: "success" | "error" | "workflow"; content: ReactNode };
+type Notice = { id: string; tone: "success" | "error" | "workflow" | "message"; content: ReactNode };
 type Notifications = { show: (notice: Notice) => void; remove: (id: string) => void };
 const Context = createContext<Notifications | null>(null);
-const HEADINGS: Record<Notice["tone"], string> = { success: "Done", error: "Something needs attention", workflow: "Next step" };
+const HEADINGS: Record<Notice["tone"], string> = { success: "Done", error: "Something needs attention", workflow: "Next step", message: "New notification" };
 // Workflow guidance stays longer than a success message so there is time to read and follow it.
-const AUTO_DISMISS_MS: Partial<Record<Notice["tone"], number>> = { success: 5000, workflow: 15000 };
+const AUTO_DISMISS_MS: Partial<Record<Notice["tone"], number>> = { success: 5000, workflow: 15000, message: 7000 };
 
 function NoticeCard({ notice, remove }: { notice: Notice; remove: (id: string) => void }) {
   useEffect(() => {

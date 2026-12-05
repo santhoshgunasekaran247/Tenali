@@ -9,6 +9,7 @@ import { useLocation } from "react-router-dom";
 import { AccessPage } from "./pages/AccessPage";
 import { TeamPage } from "./pages/TeamPage";
 import { NotificationsPage, SupportQueriesPage, SupportTicketsPage } from "./pages/SupportPages";
+import { HelpPage } from "./pages/HelpPage";
 import { DomainsPage } from "./pages/DomainsPage";
 import { AccountPage } from "./pages/AccountPage";
 import { NewWorkspacePage } from "./pages/NewWorkspacePage";
@@ -173,6 +174,7 @@ export default function App() {
         <Route path="/portal/queries" element={<SupportQueriesPage/>}/>
         <Route path="/portal/support" element={<SupportTicketsPage/>}/>
         <Route path="/portal/notifications" element={<NotificationsPage/>}/>
+        <Route path="/portal/help" element={<HelpPage/>}/>
         <Route path="/portal/account" element={<AccountPage/>}/>
         <Route path="/portal/new-workspace" element={<NewWorkspacePage/>}/>
         <Route path="/portal/domains" element={<DomainsPage/>}/>

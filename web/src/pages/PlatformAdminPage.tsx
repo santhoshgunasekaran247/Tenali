@@ -1,7 +1,8 @@
 import { FloatingAlert } from "../components/Notifications";
 import { FormEvent, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { Bell, Building2, CheckSquare, LifeBuoy, LogOut, MessagesSquare, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, Bell, Building2, CheckSquare, LifeBuoy, LogOut, MessagesSquare, ShieldCheck, Users } from "lucide-react";
 import { accountRequest } from "../features/shop";
 import { tenantBase, tenantFetch } from "../features/tenantTransport";
 import { SocialLoginSettings } from "../components/SocialLoginSettings";
@@ -35,6 +36,9 @@ export function PlatformAdminPage() {
   const section = (Object.keys(SECTIONS) as Section[]).find(key => SECTIONS[key].path === location.pathname) || "clients";
   const [expandedWorkspace, setExpandedWorkspace] = useState("");
   const [admin, setAdmin] = useState<Admin | null>(null);
+  // The bell lives in the site header, next to the Tenali logo, rather than in the page title area.
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setHeaderSlot(document.getElementById("header-platform-slot")), []);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [offset, setOffset] = useState(0);
   const [form, setForm] = useState({ email: "", password: "" });
@@ -89,7 +93,8 @@ export function PlatformAdminPage() {
   const current = SECTIONS[section];
   const roleLabel = admin?.role === "owner" ? "Platform owner" : admin?.role === "support" ? "Support" : "Admin";
   return <main className="platform-console"><header className="platform-console-header"><div><span className="platform-eyebrow">TENALI PLATFORM</span><h1>{current.title}</h1><p>{current.text}</p></div>
-    <div className="platform-header-actions">{admin ? <NotificationBell scope="platform" /> : null}<Link to="/">Back to platform</Link></div></header><div className="platform-console-body">
+    <div className="platform-header-actions"><Link className="btn light" to="/"><ArrowLeft size={15} />Tenali home</Link></div></header>
+    {admin && headerSlot ? createPortal(<NotificationBell scope="platform" />, headerSlot) : null}<div className="platform-console-body">
     {auth.loading ? <p>Checking access...</p> : unavailable ? <section className="settings-card" role="alert"><h2>Platform access restricted</h2><p>Tenant and shopper accounts cannot access platform administration. Use your Operations Portal for workspace tasks.</p>{auth.user ? <Link className="btn" to="/portal">Go to Operations Portal</Link> : <Link to="/login">Back to workspace sign-in</Link>}</section> : checking ? <p>Checking platform session...</p> : <>
       {error ? <FloatingAlert>{error}</FloatingAlert> : null}
       {!admin ? <form className="ops-form access-panel platform-login" onSubmit={submit}><ShieldCheck size={30}/><h2>Platform administrator sign-in</h2><p>Use your platform credentials. Client and shopper accounts cannot access this console.</p><label>Platform Email<input type="email" required autoComplete="username" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} /></label><label>Platform Password<input type="password" required maxLength={128} autoComplete="current-password" value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} /></label><button className="btn" disabled={busy}>Sign In as Platform Administrator</button></form> : <div className="platform-layout">
