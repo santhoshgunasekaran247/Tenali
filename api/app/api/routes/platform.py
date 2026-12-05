@@ -1,9 +1,12 @@
+import json
 import secrets
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.api.routes.auth import identity_db
 from app.services.customer_security import ADMIN_COOKIE, ADMIN_CSRF, SHOP_COOKIE, check_write, ensure_csrf, expiry, set_cookies, verify_password
@@ -12,6 +15,7 @@ from app.services.tenant_context import host_company, platform_host, SESSION_COO
 from app.services.tenant_security import Login, token_digest
 from app.services.workspace_reset import WorkspaceReset
 from app.services.federation_settings import FederationSettings, settings_for, save_settings
+from app.services.platform_support import check_legacy_path, notify, permissions_for, require
 
 router = APIRouter()
 
@@ -38,13 +42,16 @@ def platform_request(request: Request, db=Depends(identity_db)):
 
 def admin_identity(request: Request, gate=Depends(platform_request), db=Depends(identity_db)):
     check_write(request, ADMIN_CSRF)
-    row = db.execute(text("""select admin.id,admin.email,admin.display_name from platform_sessions session
+    row = db.execute(text("""select admin.id,admin.email,admin.display_name,admin.role from platform_sessions session
         join platform_admins admin on admin.id=session.admin_id and admin.is_active=true
         where session.token_hash=:token and session.expires_at>now()"""),
         {"token": token_digest(request.cookies.get(ADMIN_COOKIE, ""))}).mappings().first()
     if not row:
         raise HTTPException(401, "Platform administrator sign-in required")
-    return dict(row)
+    identity = dict(row)
+    identity["permissions"] = permissions_for(db, identity["role"])
+    check_legacy_path(identity, request.url.path, request.method)
+    return identity
 
 
 @router.get("/social-login")
@@ -70,7 +77,8 @@ def login(payload: Login, request: Request, response: Response, gate=Depends(pla
     db.execute(text("insert into platform_audit(admin_id,action) values(:admin,'LOGIN')"), {"admin": row["id"]})
     db.commit()
     set_cookies(response, request, token, ADMIN_COOKIE, ADMIN_CSRF)
-    return {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}
+    return {"id": row["id"], "email": row["email"], "display_name": row["display_name"], "role": row["role"],
+            "permissions": permissions_for(db, row["role"])}
 
 
 @router.get("/session")
@@ -115,36 +123,143 @@ def workspace_status(company_id: UUID, payload: WorkspaceStatus, identity=Depend
 
 
 class WorkspaceConfirm(BaseModel):
-    confirm_slug: str
+    confirm_slug: str = Field(max_length=80)
     keep_parties: bool = False
+    mode: Literal["full", "accounting_only"] = "full"
+    reason: str = Field("", max_length=1000)
 
 
-def _confirmed(db, company_id: UUID, payload: WorkspaceConfirm) -> str:
-    slug = db.execute(text("select tenant_slug from companies where id=:company"), {"company": company_id}).scalar_one_or_none()
-    if not slug:
+class ApprovalDecision(BaseModel):
+    confirm_slug: str = Field("", max_length=80)
+
+
+ACTION_LABELS = {"start_from_scratch": "Start from scratch", "delete_workspace": "Delete workspace"}
+APPROVAL_COLUMNS = """a.id,a.company_id,a.workspace_slug,a.workspace_name,a.action,a.options,a.reason,a.status,a.result,a.error,
+    a.created_at,a.decided_at,a.requested_by,r.display_name as requested_by_name,d.display_name as decided_by_name"""
+
+
+def _workspace(db, company_id: UUID, payload: WorkspaceConfirm) -> dict:
+    row = db.execute(text("select id,tenant_slug,company_name,is_active from companies where id=:company"),
+                     {"company": company_id}).mappings().first()
+    if not row:
         raise HTTPException(404, "Workspace not found")
-    if payload.confirm_slug.strip().lower() != slug:
-        raise HTTPException(422, f"Type the workspace address {slug} exactly to confirm")
-    return slug
+    if payload.confirm_slug.strip().lower() != row["tenant_slug"]:
+        raise HTTPException(422, f"Type the workspace address {row['tenant_slug']} exactly to confirm")
+    return dict(row)
+
+
+def _approval(db, approval_id: UUID, lock: bool = False) -> dict:
+    row = db.execute(text(f"""select {APPROVAL_COLUMNS} from platform_approvals a join platform_admins r on r.id=a.requested_by
+        left join platform_admins d on d.id=a.decided_by where a.id=:id {'for update of a' if lock else ''}"""),
+        {"id": approval_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Approval request not found")
+    return dict(row)
+
+
+def _request_approval(db, identity: dict, company_id: UUID, action: str, payload: WorkspaceConfirm) -> dict:
+    """Destructive workspace tools need two platform admins: this records the request; a different admin approves it."""
+    require(identity, "workspaces.request_reset")
+    workspace = _workspace(db, company_id, payload)
+    if action == "delete_workspace" and workspace["is_active"]:
+        raise HTTPException(422, "Disable the workspace before requesting deletion")
+    options = {"mode": payload.mode, "keep_parties": payload.keep_parties} if action == "start_from_scratch" else {}
+    try:
+        approval_id = db.execute(text("""insert into platform_approvals(company_id,workspace_slug,workspace_name,action,options,reason,requested_by)
+            values(:company,:slug,:name,:action,cast(:options as jsonb),:reason,:admin) returning id"""),
+            {"company": company_id, "slug": workspace["tenant_slug"], "name": workspace["company_name"], "action": action,
+             "options": json.dumps(options), "reason": payload.reason.strip(), "admin": identity["id"]}).scalar_one()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, f"A {ACTION_LABELS[action].lower()} request for this workspace is already waiting for approval") from None
+    db.execute(text("insert into platform_audit(admin_id,company_id,action) values(:admin,:company,:action)"),
+               {"admin": identity["id"], "company": company_id, "action": f"{action.upper()}_REQUESTED"})
+    scope = " (accounting only)" if options.get("mode") == "accounting_only" else ""
+    notify(db, audience="platform", kind="approval", admin_id=str(identity["id"]), name=identity["display_name"],
+           title=f"Approval needed: {ACTION_LABELS[action]}{scope} for {workspace['company_name']}",
+           body=f"{identity['display_name']} asked for this. Another platform admin must approve it in Approvals."
+           + (f" Reason: {payload.reason.strip()}" if payload.reason.strip() else ""))
+    db.commit()
+    return _approval(db, approval_id)
 
 
 @router.post("/workspaces/{company_id}/start-from-scratch")
 def workspace_start_from_scratch(company_id: UUID, payload: WorkspaceConfirm, identity=Depends(admin_identity),
                                  db=Depends(identity_db)):
-    """Remove every sale, purchase, payment, money account and the books; keep the product catalog with zero stock."""
-    _confirmed(db, company_id, payload)
-    result = WorkspaceReset(db, str(company_id)).start_from_scratch(keep_parties=payload.keep_parties)
-    db.execute(text("insert into platform_audit(admin_id,company_id,action) values(:admin,:company,'WORKSPACE_STARTED_FROM_SCRATCH')"),
-               {"admin": identity["id"], "company": company_id})
-    db.commit()
-    return result
+    """Request emptying a workspace. Full: remove transactions, money accounts, contacts and the books. Accounting only:
+    remove transactions, stock and the books but keep accounts, contacts and all setup. The catalog is always kept."""
+    return _request_approval(db, identity, company_id, "start_from_scratch", payload)
 
 
 @router.delete("/workspaces/{company_id}")
 def workspace_delete(company_id: UUID, payload: WorkspaceConfirm, identity=Depends(admin_identity), db=Depends(identity_db)):
-    slug = _confirmed(db, company_id, payload)
-    result = WorkspaceReset(db, str(company_id)).delete_workspace()
-    db.execute(text("insert into platform_audit(admin_id,action) values(:admin,:action)"),
-               {"admin": identity["id"], "action": f"WORKSPACE_DELETED {slug}"})
+    return _request_approval(db, identity, company_id, "delete_workspace", payload)
+
+
+@router.get("/approvals")
+def approvals(identity=Depends(admin_identity), db=Depends(identity_db)):
+    require(identity, "workspaces.view")
+    return {"items": [dict(row) for row in db.execute(text(f"""select {APPROVAL_COLUMNS} from platform_approvals a
+        join platform_admins r on r.id=a.requested_by left join platform_admins d on d.id=a.decided_by
+        order by (a.status='pending') desc,a.created_at desc limit 100""")).mappings()]}
+
+
+def _decide(db, approval: dict, identity: dict, status: str, result=None, error=None) -> None:
+    db.execute(text("""update platform_approvals set status=:status,decided_by=:admin,decided_at=now(),
+        result=cast(:result as jsonb),error=:error where id=:id"""),
+        {"status": status, "admin": identity["id"], "id": approval["id"], "error": error,
+         "result": json.dumps(result, default=str) if result is not None else None})
+
+
+@router.post("/approvals/{approval_id}/approve")
+def approve(approval_id: UUID, payload: ApprovalDecision, identity=Depends(admin_identity), db=Depends(identity_db)):
+    require(identity, "workspaces.approve_reset")
+    approval = _approval(db, approval_id, lock=True)
+    if approval["status"] != "pending":
+        raise HTTPException(409, "This request has already been decided")
+    if str(approval["requested_by"]) == str(identity["id"]):
+        raise HTTPException(403, "A different platform admin must approve this request")
+    if payload.confirm_slug.strip().lower() != approval["workspace_slug"]:
+        raise HTTPException(422, f"Type the workspace address {approval['workspace_slug']} exactly to approve")
+    reset = WorkspaceReset(db, str(approval["company_id"]))
+    try:
+        if approval["action"] == "start_from_scratch":
+            result = reset.start_from_scratch(keep_parties=bool(approval["options"].get("keep_parties")),
+                                              mode=approval["options"].get("mode", "full"))
+        else:
+            result = reset.delete_workspace()
+    except HTTPException as failure:
+        db.rollback()
+        _decide(db, approval, identity, "failed", error=str(failure.detail))
+        db.commit()
+        raise
+    _decide(db, approval, identity, "executed", result)
+    db.execute(text("insert into platform_audit(admin_id,company_id,action) values(:admin,:company,:action)"),
+               {"admin": identity["id"], "company": None if approval["action"] == "delete_workspace" else approval["company_id"],
+                "action": f"{approval['action'].upper()}_APPROVED {approval['workspace_slug']}"})
+    notify(db, audience="platform", kind="approval", admin_id=str(identity["id"]), name=identity["display_name"],
+           title=f"Done: {ACTION_LABELS[approval['action']]} for {approval['workspace_name']}",
+           body=f"Requested by {approval['requested_by_name']}, approved by {identity['display_name']}.")
     db.commit()
-    return result
+    if approval["action"] == "delete_workspace":
+        result.update(reset.purge_files())
+        _decide(db, approval, identity, "executed", result)
+        db.commit()
+    return _approval(db, approval_id)
+
+
+@router.post("/approvals/{approval_id}/reject")
+def reject(approval_id: UUID, identity=Depends(admin_identity), db=Depends(identity_db)):
+    approval = _approval(db, approval_id, lock=True)
+    if approval["status"] != "pending":
+        raise HTTPException(409, "This request has already been decided")
+    own = str(approval["requested_by"]) == str(identity["id"])
+    if not own:
+        require(identity, "workspaces.approve_reset")
+    _decide(db, approval, identity, "cancelled" if own else "rejected")
+    if not own:
+        notify(db, audience="platform", kind="approval", admin_id=str(identity["id"]), name=identity["display_name"],
+               title=f"Rejected: {ACTION_LABELS[approval['action']]} for {approval['workspace_name']}",
+               body=f"{identity['display_name']} rejected the request from {approval['requested_by_name']}.")
+    db.commit()
+    return _approval(db, approval_id)

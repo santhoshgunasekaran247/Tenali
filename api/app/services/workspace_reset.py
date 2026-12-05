@@ -6,6 +6,9 @@ afterwards and the whole change is rolled back if anything would be left danglin
 """
 from __future__ import annotations
 
+import os
+from uuid import UUID
+
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -85,9 +88,16 @@ class WorkspaceReset:
             raise HTTPException(409, "The workspace could not be emptied safely; nothing was changed. "
                                      "Records still linked: " + ", ".join(problems))
 
-    def start_from_scratch(self, keep_parties: bool = False) -> dict:
+    def start_from_scratch(self, keep_parties: bool = False, mode: str = "full") -> dict:
         """Keep the product catalog (stock 0), stores, team, website and settings; remove everything else so the
-        owner can open the books again from Company setup with fresh default accounts."""
+        owner can open the books again from Company setup with fresh default accounts.
+
+        ``mode="accounting_only"`` also keeps the money accounts (opening balances reset to 0, shop and Razorpay
+        settlement links intact) and every customer and supplier; only transactions, stock and the books go."""
+        if mode not in {"full", "accounting_only"}:
+            raise HTTPException(422, "Choose full or accounting_only")
+        accounting_only = mode == "accounting_only"
+        keep_parties = keep_parties or accounting_only
         workspace = self._begin()
         tables = self._tables()
         for child, column, parent in CHILD_TABLES[:2]:
@@ -97,8 +107,14 @@ class WorkspaceReset:
         if "enquiries" in tables:
             self.db.execute(text("update enquiries set invoice_id=null where company_id=:company and invoice_id is not null"),
                             {"company": self.company_id})
-        self.db.execute(text("update stores set settlement_account_id=null where company_id=:company"), {"company": self.company_id})
-        for table in [name for name in TRANSACTION_TABLES if name in tables] + sorted(t for t in tables if t.startswith("test_")):
+        removable = [name for name in TRANSACTION_TABLES if name in tables]
+        if accounting_only:
+            removable.remove("accounts")
+            self.db.execute(text("update accounts set opening_balance=0 where company_id=:company and opening_balance<>0"),
+                            {"company": self.company_id})
+        else:
+            self.db.execute(text("update stores set settlement_account_id=null where company_id=:company"), {"company": self.company_id})
+        for table in removable + sorted(t for t in tables if t.startswith("test_")):
             self._run(table, f'delete from public."{table}" where company_id=:company', table)
         if not keep_parties:
             params = "where company_id=:company"
@@ -119,9 +135,11 @@ class WorkspaceReset:
 
         TenantAuth(self.db).seed_company_defaults(self.company_id)
         self._check_orphans()
-        return {"workspace": workspace["tenant_slug"], "removed": self.removed}
+        return {"workspace": workspace["tenant_slug"], "mode": mode, "removed": self.removed}
 
     def delete_workspace(self) -> dict:
+        """Delete every database row of a disabled workspace. Call ``purge_files`` after committing to remove its
+        uploaded images and documents from file storage."""
         workspace = self._begin()
         if workspace["is_active"]:
             raise HTTPException(422, "Disable the workspace before deleting it")
@@ -129,8 +147,50 @@ class WorkspaceReset:
         for child, column, parent in CHILD_TABLES:
             self._run(child, f"delete from {child} where {column} in (select id from {parent} where company_id=:company)", child)
         self.db.execute(text("update platform_audit set company_id=null where company_id=:company"), {"company": self.company_id})
-        for table in sorted(tables - {"platform_audit"}):
+        # Approval history outlives the workspace; it records the slug and name instead.
+        for table in sorted(tables - {"platform_audit", "platform_approvals"}):
             self._run(table, f'delete from public."{table}" where company_id=:company', table)
         self._run("companies", "delete from companies where id=:company", "companies")
         self._check_orphans()
         return {"workspace": workspace["tenant_slug"], "removed": self.removed}
+
+    def purge_files(self) -> dict:
+        """Remove every stored object under this workspace's folder (``<company id>/``) from both buckets."""
+        from app.services.object_storage import PRIVATE_BUCKET, PUBLIC_BUCKET, ObjectStorage
+
+        prefix = str(UUID(self.company_id)) + "/"
+        removed, errors = 0, []
+        try:
+            storage = ObjectStorage()
+        except HTTPException as error:
+            return {"files_removed": 0, "file_errors": [str(error.detail)]}
+        for bucket in (PUBLIC_BUCKET, PRIVATE_BUCKET):
+            for _ in range(200):
+                listed = storage.request("POST", "object/list/" + bucket, json={"prefix": prefix, "limit": 1000, "offset": 0})
+                if listed.status_code in (400, 404):
+                    break
+                if listed.status_code != 200:
+                    errors.append(f"{bucket}: listing failed (HTTP {listed.status_code})")
+                    break
+                names = [prefix + item["name"] for item in listed.json() if item.get("name") and item.get("id")]
+                if not names:
+                    break
+                deleted = storage.request("DELETE", "object/" + bucket, json={"prefixes": names})
+                if deleted.status_code != 200:
+                    errors.append(f"{bucket}: delete failed (HTTP {deleted.status_code})")
+                    break
+                removed += len(names)
+        if os.getenv("TENALI_IMAGE_STORAGE", "supabase").strip().lower() == "s3":
+            try:
+                import boto3
+
+                bucket = os.getenv("TENALI_IMAGE_S3_BUCKET", "").strip()
+                client = boto3.client("s3", region_name=os.getenv("AWS_REGION") or None)
+                for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=f"{PUBLIC_BUCKET}/{prefix}"):
+                    keys = [{"Key": item["Key"]} for item in page.get("Contents", [])]
+                    if keys:
+                        client.delete_objects(Bucket=bucket, Delete={"Objects": keys})
+                        removed += len(keys)
+            except Exception as error:  # noqa: BLE001 - reported to the platform admin, database delete already done
+                errors.append(f"S3 images: {type(error).__name__}")
+        return {"files_removed": removed, "file_errors": errors}

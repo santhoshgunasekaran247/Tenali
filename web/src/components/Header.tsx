@@ -14,6 +14,7 @@ import { useCart } from "../features/cart";
 import { useCartMode } from "../features/useCheckoutAvailability";
 import { cartWords } from "../features/cartMode";
 import { PortalNavigation } from "./PortalNavigation";
+import { NotificationBell } from "./SupportCenter";
 import { useDismissOutside } from "../features/useDismissOutside";
 import { isStorefrontHref, storefrontHeaderMenu, storefrontLink } from "../features/catalog/storefrontLinks";
 
@@ -109,6 +110,7 @@ export function Header({ menuOpen, onMenuToggle, previewCompany }: HeaderProps) 
         {!auth.user?<Link {...link("nav.sign_in", "/login", navText("sign_in","Workspace Staff Sign In"))} onClick={()=>menuOpen&&onMenuToggle()} />:null}
         <WorkspaceBar navigation={navigation}/>
       </nav>
+      {auth.user&&inPortal?<NotificationBell scope="tenant"/>:null}
       <button ref={menuToggleRef} className="menu" aria-label={menuOpen?"Close menu":"Open menu"} aria-controls="header-navigation" aria-expanded={menuOpen} onClick={onMenuToggle}>{menuOpen?"×":"☰"}</button>
       {marketplace&&menuItems.length ? <nav className="marketplace-departments" aria-label="Store departments">
         {sectionLinks}

@@ -47,6 +47,8 @@ export const portalEntries: PortalEntry[] = [
   { label: "Payments & Delivery Setup", path: "/portal/checkout-setup", key: "checkout_setup", admin: true, group: "Admin" },
   { label: "Online Customers", path: "/portal/online-customers", key: "online_customers", admin: true, group: "Admin" },
   { label: "Audit Events", path: "/portal/audit", key: "audit", admin: true, group: "Admin" },
+  { label: "Support & Tickets", path: "/portal/support", admin: true, group: "Admin" },
+  { label: "Notifications", path: "/portal/notifications", group: "My Workspace" },
   { label: "My Account", path: "/portal/account", group: "My Workspace" },
   { label: "New Workspace", path: "/portal/new-workspace", group: "My Workspace" },
 ];

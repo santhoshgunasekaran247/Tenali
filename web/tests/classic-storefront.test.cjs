@@ -737,12 +737,13 @@ test("Marketplace header retains search routing, cart quantities and enquiry mod
     "../features/cart": { useCart: () => ({ items: [{ quantity: 3 }] }) },
     "../features/useCheckoutAvailability": { useCartMode: () => ({ mode }) },
     "../features/cartMode": load("features/cartMode.ts"),
-    "./WorkspaceBar": { WorkspaceBar: "WorkspaceBar" }, "./PortalNavigation": { PortalNavigation: "PortalNavigation" },
+    "./WorkspaceBar": { WorkspaceBar: "WorkspaceBar" }, "./PortalNavigation": { PortalNavigation: "PortalNavigation" }, "./SupportCenter": { NotificationBell: "NotificationBell" },
     "../features/useDismissOutside": { useDismissOutside() {} },
   });
   const render = previewCompany => { slot = 0; return Header({ menuOpen: false, onMenuToggle() {}, previewCompany }); };
   const tree = render();
   assert.ok(tree.props.className.includes("header-marketplace"));
+  assert.equal(all(tree, node => node.type === "NotificationBell").length, 0);
   assert.equal(all(tree, node => node.props.className === "marketplace-departments").length, 1);
   assert.ok(text(all(tree, node => node.props.to === "/cart")[0]).includes("(3)"));
   all(tree, node => node.type === "input")[0].props.onChange({ target: { value: " blue mug " } });
