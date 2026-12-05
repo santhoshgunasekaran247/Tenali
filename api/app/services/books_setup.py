@@ -138,16 +138,10 @@ def _main_store(db, company: str) -> dict | None:
 
 
 def _ensure_main_office_accounts(db, company: str) -> None:
-    """Give the main store/office the same cash drawer, UPI and card accounts every new shop gets."""
+    """Give every shop its cash drawer, UPI and card accounts, and every online store its online-payments account."""
     from app.services.stores_service import StoresService
 
-    store = _main_store(db, company)
-    if not store or store["kind"] != "offline":
-        return
-    if db.execute(text("select 1 from accounts where company_id=:company and store_id=:store limit 1"),
-                  {"company": company, "store": store["id"]}).first():
-        return
-    StoresService(db, company)._create_money_accounts(store)
+    StoresService(db, company).ensure_store_accounts()
 
 
 def _link_fresh_accounts(db, company: str) -> None:
@@ -374,11 +368,18 @@ def start_preview(db) -> dict:
             problems.append(f"{line['store_name']} does not hold stock but shows {line['product_name']}.")
         unit = costs.get((str(line["product_id"]), str(line["variant_id"]) if line["variant_id"] else None)) \
             or offers.get(str(line["product_id"])) or ZERO
+        if quantity > 0 and unit <= 0:
+            problems.append(f"{line['product_name']} at {line['store_name']} has {quantity.normalize():f} in stock but no "
+                            "buying price, so it would go into the books at zero. Open Products, choose this product and "
+                            "add the price you paid under Suppliers (Buying Price).")
         stock.append({**{key: line[key] for key in ("store_id", "store_name", "product_id", "product_name",
                                                      "variant_id")},
                       "quantity": quantity, "unit_cost": unit, "value": (max(quantity, ZERO) * unit).quantize(CENT)})
-    customer_dues = Decimal(db.execute(text("""select coalesce(sum(greatest(amount_due-amount_received,0)),0)
-        from receivables where company_id=:company"""), {"company": company}).scalar_one()).quantize(CENT)
+    # Only bills still open: a cancelled invoice's receivable is closed as SETTLED without any money received.
+    customer_dues = Decimal(db.execute(text("""select coalesce(sum(greatest(r.amount_due-r.amount_received,0)),0)
+        from receivables r left join invoices i on i.company_id=r.company_id and i.id=r.invoice_id
+        where r.company_id=:company and r.status in ('UNPAID','PARTIAL')
+          and coalesce(i.status,'')<>'CANCELLED'"""), {"company": company}).scalar_one()).quantize(CENT)
     supplier_dues = Decimal(db.execute(text("""select coalesce(sum(greatest(total-amount_paid,0)),0)
         from purchases where company_id=:company and coalesce(status,'')<>'CANCELLED'"""),
         {"company": company}).scalar_one()).quantize(CENT)

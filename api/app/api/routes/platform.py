@@ -10,6 +10,7 @@ from app.services.customer_security import ADMIN_COOKIE, ADMIN_CSRF, SHOP_COOKIE
 from app.services.tenant_auth import TenantAuth
 from app.services.tenant_context import host_company, platform_host, SESSION_COOKIE
 from app.services.tenant_security import Login, token_digest
+from app.services.workspace_reset import WorkspaceReset
 from app.services.federation_settings import FederationSettings, settings_for, save_settings
 
 router = APIRouter()
@@ -111,3 +112,39 @@ def workspace_status(company_id: UUID, payload: WorkspaceStatus, identity=Depend
                {"admin": identity["id"], "company": company_id, "action": "WORKSPACE_ENABLED" if payload.is_active else "WORKSPACE_DISABLED"})
     db.commit()
     return {"updated": True}
+
+
+class WorkspaceConfirm(BaseModel):
+    confirm_slug: str
+    keep_parties: bool = False
+
+
+def _confirmed(db, company_id: UUID, payload: WorkspaceConfirm) -> str:
+    slug = db.execute(text("select tenant_slug from companies where id=:company"), {"company": company_id}).scalar_one_or_none()
+    if not slug:
+        raise HTTPException(404, "Workspace not found")
+    if payload.confirm_slug.strip().lower() != slug:
+        raise HTTPException(422, f"Type the workspace address {slug} exactly to confirm")
+    return slug
+
+
+@router.post("/workspaces/{company_id}/start-from-scratch")
+def workspace_start_from_scratch(company_id: UUID, payload: WorkspaceConfirm, identity=Depends(admin_identity),
+                                 db=Depends(identity_db)):
+    """Remove every sale, purchase, payment, money account and the books; keep the product catalog with zero stock."""
+    _confirmed(db, company_id, payload)
+    result = WorkspaceReset(db, str(company_id)).start_from_scratch(keep_parties=payload.keep_parties)
+    db.execute(text("insert into platform_audit(admin_id,company_id,action) values(:admin,:company,'WORKSPACE_STARTED_FROM_SCRATCH')"),
+               {"admin": identity["id"], "company": company_id})
+    db.commit()
+    return result
+
+
+@router.delete("/workspaces/{company_id}")
+def workspace_delete(company_id: UUID, payload: WorkspaceConfirm, identity=Depends(admin_identity), db=Depends(identity_db)):
+    slug = _confirmed(db, company_id, payload)
+    result = WorkspaceReset(db, str(company_id)).delete_workspace()
+    db.execute(text("insert into platform_audit(admin_id,action) values(:admin,:action)"),
+               {"admin": identity["id"], "action": f"WORKSPACE_DELETED {slug}"})
+    db.commit()
+    return result

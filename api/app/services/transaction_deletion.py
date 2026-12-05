@@ -333,6 +333,10 @@ class TransactionDeletionService:
                 plan.counts[table] = int(count)
         if self._one("select 1 as found from accounting_period_locks where company_id=:company and is_active"):
             plan.block("Some accounting periods are locked. Reopen them before erasing all transactions.")
+        if self._one("""select 1 as found from companies where id=:company and (cash_gl_active or books_started_at is not null)
+                union all select 1 from gl_vouchers where company_id=:company limit 1"""):
+            plan.block("The books are open, so these entries are already in the accounts and cannot be erased here. "
+                       "Ask Tenali support to 'Start from scratch': it clears all transactions and the books and keeps your products.")
         open_orders = self.db.execute(text("""select count(*) from shop_orders where company_id=:company
             and status not in ('cancelled','delivered','collected','declined','expired')"""), {"company": self.company_id}).scalar_one()
         if open_orders:

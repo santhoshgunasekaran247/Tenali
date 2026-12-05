@@ -97,6 +97,30 @@ class StoresService:
             if channel == "upi":
                 link_upi_to_only_bank(self.db, self.company_id, str(created["id"]))
 
+    def _create_settlement_account(self, store: dict) -> None:
+        """Online payments (Razorpay) wait here until the gateway pays them into the bank via Card settlements."""
+        from app.schemas.accounts import AccountCreate
+        from app.services.accounts_service import AccountsService
+
+        created = AccountsService(self.db).create_account(self.company_id, AccountCreate(
+            nickname=f"{store['name']} - Razorpay payments", account_type="bank",
+            payment_channel="other", store_id=store["id"]), commit=False)
+        self.db.execute(text("update stores set settlement_account_id=:account where id=:store and company_id=:company"),
+                        {"account": created["id"], "store": store["id"], "company": self.company_id})
+        store["settlement_account_id"] = created["id"]
+
+    def ensure_store_accounts(self) -> None:
+        """Every active shop gets cash/UPI/card accounts and every online store an online-payments account."""
+        for store in self.db.execute(text(f"""select {STORE_COLUMNS} from stores s where company_id=:company and is_active
+                and (kind='online' and settlement_account_id is null
+                     or kind='offline' and not exists(select 1 from accounts a where a.company_id=s.company_id
+                                                        and a.store_id=s.id))
+                order by is_default desc, code"""), {"company": self.company_id}).mappings().all():
+            if store["kind"] == "online":
+                self._create_settlement_account(dict(store))
+            else:
+                self._create_money_accounts(dict(store))
+
     def create_store(self, payload: StoreInput, *, commit: bool = True, create_money_accounts: bool = True) -> dict:
         self._validate(payload, None)
         values = payload.model_dump()
@@ -122,6 +146,9 @@ class StoresService:
             raise HTTPException(422, "Store could not be saved; check the code, GSTIN and contact details") from error
         if create_money_accounts and payload.kind == "offline" and payload.is_active:
             self._create_money_accounts(dict(row))
+        elif create_money_accounts and payload.kind == "online" and not row["settlement_account_id"]:
+            row = dict(row)
+            self._create_settlement_account(row)
         if commit:
             self.db.commit()
         return dict(row)

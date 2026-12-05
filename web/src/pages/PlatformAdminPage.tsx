@@ -25,6 +25,7 @@ export function PlatformAdminPage() {
   const [offset, setOffset] = useState(0);
   const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(true);
   const [denied, setDenied] = useState(false);
@@ -65,12 +66,29 @@ export function PlatformAdminPage() {
             .catch(failure => setError(String(failure))).finally(() => setBusy(false));
         }}><LogOut size={15}/>Sign out</button></div></aside>
         <div className="platform-section">{ai ? <PlatformAISettings key={admin.id} /> : policies ? <PolicyEditor key={admin.id} scope="platform" /> : authentication ? <SocialLoginSettings key={admin.id} /> : <section aria-labelledby="platform-clients-heading">
-        <div className="platform-section-title"><h2 id="platform-clients-heading">Client workspaces</h2><p>Disabling a client hides its storefront and revokes its staff and shopper sessions.</p></div>
+        <div className="platform-section-title"><h2 id="platform-clients-heading">Client workspaces</h2><p>Disabling a client hides its storefront and revokes its staff and shopper sessions. A workspace must be disabled before it can be deleted.</p></div>
+        {notice ? <p className="social-caption" role="status">{notice}</p> : null}
         <div className="platform-client-list">{workspaces.map(workspace => <article key={workspace.id} className="platform-client-card"><div><h3>{workspace.company_name}</h3><p>{workspace.tenant_slug}</p></div><span className={`platform-status ${workspace.is_active ? "is-enabled" : ""}`}>{workspace.is_active ? "Active" : "Disabled"}</span><button disabled={busy} className="btn light" onClick={() => {
           setBusy(true); setError("");
           void accountRequest(`/workspaces/${workspace.id}`, { method: "PATCH", body: JSON.stringify({ is_active: !workspace.is_active }) }, "platform")
             .then(refresh).catch(failure => setError(String(failure))).finally(() => setBusy(false));
         }}>{workspace.is_active ? "Disable Workspace" : "Enable Workspace"}</button>
+        <button type="button" disabled={busy} className="btn light" onClick={() => {
+          const typed = window.prompt(`START FROM SCRATCH for ${workspace.company_name}\n\nThis permanently removes every sale, purchase, payment, expense, stock entry, money account, customer, supplier and the accounting books. The product catalog (with stock 0), stores, team and website are kept, and the owner opens the books again from Company setup.\n\nType the workspace address "${workspace.tenant_slug}" to confirm:`);
+          if (typed === null) return;
+          setBusy(true); setError(""); setNotice("");
+          void accountRequest(`/workspaces/${workspace.id}/start-from-scratch`, { method: "POST", body: JSON.stringify({ confirm_slug: typed }) }, "platform")
+            .then(() => setNotice(`${workspace.company_name} now starts from scratch. Only the product catalog, stores, team and website are kept.`))
+            .then(refresh).catch(failure => setError(String(failure))).finally(() => setBusy(false));
+        }}>Start From Scratch</button>
+        {!workspace.is_active ? <button type="button" disabled={busy}         className="btn light" onClick={() => {
+          const typed = window.prompt(`DELETE ${workspace.company_name} FOREVER\n\nThe workspace, its products, website, team, customers and every record are removed and cannot be recovered.\n\nType the workspace address "${workspace.tenant_slug}" to confirm:`);
+          if (typed === null) return;
+          setBusy(true); setError(""); setNotice("");
+          void accountRequest(`/workspaces/${workspace.id}`, { method: "DELETE", body: JSON.stringify({ confirm_slug: typed }) }, "platform")
+            .then(() => setNotice(`${workspace.company_name} was deleted.`))
+            .then(refresh).catch(failure => setError(String(failure))).finally(() => setBusy(false));
+        }}>Delete Workspace</button> : null}
         <button type="button" className="btn light" aria-expanded={expandedWorkspace === workspace.id} onClick={() => setExpandedWorkspace(expandedWorkspace === workspace.id ? "" : workspace.id)}>AI / storefront controls</button>
         {expandedWorkspace === workspace.id ? <PlatformWorkspaceFeatures key={workspace.id} companyId={workspace.id} /> : null}
         </article>)}</div>
