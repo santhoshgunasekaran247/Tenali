@@ -359,7 +359,8 @@ export function StorefrontDesignPage() {
   return <main className="storefront-design-page">
     <header className="storefront-design-toolbar">
       <div className="storefront-design-title">
-        <div><p className="storefront-design-eyebrow">Storefront</p><h1>Design editor</h1></div>
+        <div><Link className="storefront-design-back" to="/portal/company?tab=details">← Back to Company Setup</Link>
+          <p className="storefront-design-eyebrow">Storefront</p><h1>Design editor</h1></div>
       </div>
       <div className="storefront-design-toolbar-actions">
         <span className="storefront-design-save-status">{saving ? "Saving…" : "Draft preview"}</span>

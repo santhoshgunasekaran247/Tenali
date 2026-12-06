@@ -188,7 +188,8 @@ class InvoiceDocumentTests(unittest.TestCase):
         self.assertTrue(legacy.display.whatsapp_enquiry_enabled)
         self.assertEqual(legacy.display.corner_style, "rounded")
         saved = StorefrontContent.model_validate({"display": {"show_bulk_pricing": False, "whatsapp_enquiry_enabled": False, "corner_style": "square"}})
-        self.assertEqual(saved.model_dump()["display"], {"show_bulk_pricing": False, "whatsapp_enquiry_enabled": False, "corner_style": "square"})
+        self.assertEqual(saved.model_dump()["display"], {"show_bulk_pricing": False, "whatsapp_enquiry_enabled": False,
+                                                         "corner_style": "square", "logo_shape": "original"})
         for display in [{"corner_style": "pill"}, {"unknown": True}]:
             with self.assertRaises(ValidationError):
                 StorefrontContent.model_validate({"display": display})

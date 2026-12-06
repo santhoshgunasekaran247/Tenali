@@ -42,6 +42,7 @@ class MigratedShipmentTests(MigratedGrants, shipments.ShipmentCredentialScopeTes
     pass
 
 
+@unittest.skipUnless(support.RAW, "Run with run_borrowing_gl_isolated.py")
 class MigratedAccountingFenceTests(unittest.TestCase):
     revision_target = "087_checkout_history_privacy"
     session = support.BorrowingGLReviewPostgresTests.session

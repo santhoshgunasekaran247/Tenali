@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { api } from "../api";
 import { useAuth } from "../features/auth";
 import { useBooksMode } from "../features/booksMode";
 import { canSeePortalEntry } from "../features/portalNavigation";
@@ -83,11 +84,17 @@ const SIMPLE_COVERS = "sales, purchases, stock, money in and out, expenses, cust
 const BOOKS_ADD = "profit & loss, balance sheet, GST and day-end closing";
 
 /** One line that says which way the accounts are kept here, so nobody wonders why a ledger screen is missing. */
-export function AccountingModeBanner() {
+export function AccountingModeBanner({ compact = false }: { compact?: boolean }) {
   const { user } = useAuth();
   const { status, booksOn } = useBooksMode();
   const manager = user?.role === "owner" || user?.role === "admin";
   if (!status) return null;
+  if (compact) {
+    const detail = booksOn ? `Every entry is also written in your ledgers, so ${BOOKS_ADD} are ready.`
+      : `You keep ${SIMPLE_COVERS}. ${BOOKS_ADD[0].toUpperCase() + BOOKS_ADD.slice(1)} are part of the full books.`;
+    return <span className={`acct-mode-chip ${booksOn ? "acct-mode-books" : "acct-mode-simple"}`} title={detail}>
+      {booksOn ? "Full books (ledgers) on" : "Simple accounting"}</span>;
+  }
   if (booksOn) {
     return <p className="acct-mode acct-mode-books" role="note">
       <strong>Full books (ledgers) on</strong>
@@ -115,15 +122,44 @@ export function LedgerScreenOff({ label }: { label: string }) {
   </section>;
 }
 
+/** A slim bar with the open screen; the full grouped menu opens over the page on hover, focus or tap. */
+function AccountingMenu({ current }: { current?: AccountingScreen }) {
+  const [open, setOpenState] = useState(false);
+  const openedAt = useRef(0);
+  const setOpen = (value: boolean) => { if (value && !open) openedAt.current = Date.now(); setOpenState(value); };
+  const { pathname } = useLocation();
+  const section = accountingSections.find(item => item.screens.some(screen => screen.path === current?.path));
+  useEffect(() => { setOpenState(false); }, [pathname]);
+  return <div className={`acct-menu${open ? " acct-menu-open" : ""}`} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}
+    onFocus={() => setOpen(true)}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}
+    onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}>
+    <div className="acct-menu-bar">
+      <button type="button" className="acct-menu-toggle" aria-expanded={open} aria-controls="acct-menu-panel"
+        onClick={() => { if (!open || Date.now() - openedAt.current > 400) setOpen(!open); }}>
+        <span className="acct-menu-label">Accounting</span>
+        {current ? <span className="acct-menu-current">{section ? `${section.title} › ` : ""}<strong>{current.label}</strong></span> : null}
+        <span className="acct-menu-caret" aria-hidden="true">▾</span>
+      </button>
+      <AccountingModeBanner compact />
+    </div>
+    <div id="acct-menu-panel" className="acct-menu-panel" hidden={!open}>
+      <AccountingTabs />
+      <AccountingModeBanner />
+    </div>
+  </div>;
+}
+
 /** Shows the accounting tabs once, above whichever accounting screen is open. */
 export function AccountingLayout() {
   const { pathname } = useLocation();
-  const { status, ledgerScreens } = useBooksMode();
+  const { status, ledgerScreens, loaded } = useBooksMode();
+  useEffect(() => { if (!loaded) api.booksStatus().catch(() => undefined); }, [loaded]);
   const path = pathname.replace(/\/+$/, "").replace(/^\/c\/[^/]+/, "");
   const screen = accountingScreens.find(item => item.path === path);
   const off = Boolean(screen?.ledger && status && !ledgerScreens);
   return <>
-    <div className="acct-topbar"><AccountingTabs /><AccountingModeBanner /></div>
+    <div className="acct-topbar"><AccountingMenu current={screen} /></div>
     {off && screen ? <LedgerScreenOff label={screen.label} /> : <Outlet />}
   </>;
 }

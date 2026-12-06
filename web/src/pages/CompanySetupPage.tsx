@@ -247,17 +247,26 @@ export function CompanySetupPage() {
           : <FirstDaySetup progress={progress} />
         : null}
       {tab === "details" ? <>
-      <nav className="company-setup-nav" aria-label="Company settings sections">
-        <Link to="/portal/policies">Store Policies</Link>
-        <Link to="/portal/storefront-design">Storefront Design</Link>
-        <a href="#company-profile">Profile & Contact</a>
-        <Link to="/portal/accounting/bank-accounts">Bank Accounts (Accounting)</Link>
-        <a href="#storefront-copy">Storefront Copy</a>
-        <a href="#storefront-display">Storefront Display</a>
-        <a href="#portal-settings">Portal Settings</a>
-        <a href="#brand-assets">Invoice Signature</a>
-        <a href="#invoice-wording">Invoice Wording</a>
-        <a href="#invoice-colours">Invoice Colours</a>
+      <nav className="company-setup-nav company-setup-nav-grouped" aria-label="Company settings sections">
+        <div className="company-setup-nav-group" role="group" aria-label="Business">
+          <span className="company-setup-nav-label">Business</span>
+          <a href="#company-profile">Profile &amp; Contact</a>
+          <a href="#portal-settings">Portal Settings</a>
+          <Link to="/portal/accounting/bank-accounts">Bank Accounts ↗</Link>
+        </div>
+        <div className="company-setup-nav-group" role="group" aria-label="Online store">
+          <span className="company-setup-nav-label">Online store</span>
+          <a href="#storefront-copy">Wording</a>
+          <a href="#storefront-display">Display</a>
+          <Link to="/portal/storefront-design">Design ↗</Link>
+          <Link to="/portal/policies">Policies ↗</Link>
+        </div>
+        <div className="company-setup-nav-group" role="group" aria-label="Invoices">
+          <span className="company-setup-nav-label">Invoices</span>
+          <a href="#brand-assets">Signature</a>
+          <a href="#invoice-wording">Wording</a>
+          <a href="#invoice-colours">Colours</a>
+        </div>
       </nav>
       {loading ? <p className="company-setup-status">Loading...</p> : null}
       {error ? <FloatingAlert>{error}</FloatingAlert> : null}

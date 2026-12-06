@@ -292,6 +292,7 @@ test("accountants see finance modules without administrator destinations", () =>
 
 test("every Accounting menu screen has a top tab, grouped into record, reports and setup", () => {
   const help = load("components/AccountingHelp.tsx", {
+    "../api": { api: {} },
     "../features/auth": { useAuth: () => ({ user: null }) },
     "../features/booksMode": { useBooksMode: () => ({ status: null, ledgerScreens: true, booksOn: true }) },
     "../features/portalNavigation": navigation,

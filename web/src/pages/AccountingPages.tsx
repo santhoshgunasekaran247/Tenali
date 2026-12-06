@@ -182,15 +182,86 @@ const bankAccountsHelp: HelpContent = {
 };
 
 /** After first-day setup, new bank accounts and their opening balances are added here, with the books status below. */
+const simpleBankAccountsHelp: HelpContent = {
+  what: "The business's own bank accounts with their balances, every shop cash drawer, UPI and card machine, and the loans still to be repaid.",
+  when: "When the business opens a new bank account, or to see all money accounts and loans in one place.",
+  steps: [
+    "Type the bank account's name, e.g. \"HDFC Current A/c 1234\".",
+    "Type its closing balance at the end of yesterday, from the bank statement or passbook.",
+    "Press Add bank account. It then appears in every \"paid from\" and \"received into\" list.",
+    "Record new loans in Borrowing & Lending; they are listed here with what is still to be repaid.",
+  ],
+};
+
 export function BankAccountsPage() {
-  return <AccountingShell title="Bank accounts & opening balances" help={bankAccountsHelp}
-    intro="Add a new bank account with yesterday's closing balance as its opening balance. Each account gets its own ledger page automatically.">
+  const { ledgerScreens } = useBooksMode();
+  return <AccountingShell title={ledgerScreens ? "Bank accounts & opening balances" : "Bank accounts, money & loans"}
+    help={ledgerScreens ? bankAccountsHelp : simpleBankAccountsHelp}
+    intro={ledgerScreens ? "Add a new bank account with yesterday's closing balance as its opening balance. Each account gets its own ledger page automatically."
+      : "Add a new bank account with yesterday's closing balance. Below are all your money accounts and the loans still to be repaid."}>
     <CompanyBankAccounts />
     <CompanyBooksSetup />
   </AccountingShell>;
 }
 
 export function AccountingGuidePage() {
+  const { ledgerScreens } = useBooksMode();
+  return ledgerScreens ? <BooksAccountingGuide /> : <SimpleAccountingGuide />;
+}
+
+const simpleGuideHelp: HelpContent = {
+  what: "A plain-language introduction to the money screens in simple accounting, and the order to use them in.",
+  when: "Read it once when you start, and whenever you are unsure which screen to use.",
+  steps: ["Do the one-time setup.", "Then follow the daily and monthly routines."],
+};
+
+function SimpleAccountingGuide() {
+  const { user } = useAuth();
+  const manager = user?.role === "owner" || user?.role === "admin";
+  return <AccountingShell title="Getting started with simple accounting" help={simpleGuideHelp}
+    intro="Tenali keeps your bills, stock, money and loans. There are no ledgers or debits and credits to learn: record what happens, and the balances keep themselves.">
+    <section className="ops-card">
+      <div className="ops-card-head"><h2>What simple accounting keeps</h2></div>
+      <ul>
+        <li><strong>Sales and purchases</strong> with GST on every bill, and the stock they move.</li>
+        <li><strong>Money accounts</strong>: the balance of each shop cash drawer, UPI, card machine and bank account.</li>
+        <li><strong>Dues</strong>: what each customer still owes you and what you still owe each supplier.</li>
+        <li><strong>Expenses and loans</strong>: rent, salaries and fees, money borrowed or lent, and the interest on it.</li>
+      </ul>
+      <p className="ops-copy-note">Profit &amp; loss, balance sheet, GST returns and the day-end close come with the full books.
+        {manager ? <> If you want Tenali to be your complete finance system, see <Link to="/portal/setup">First-day setup</Link>.</> : null}</p>
+    </section>
+    <section className="ops-card">
+      <div className="ops-card-head"><h2>One-time setup</h2></div>
+      <ol className="acct-steps">
+        <li><h3>First-day setup</h3><p>Do <Link to="/portal/setup">First-day setup</Link> once: business details, shops, and what the business already has (cash, bank, stock, dues and loans).</p></li>
+        <li><h3>Bank accounts</h3><p>Add each bank account with yesterday's closing balance in <Link to="/portal/accounting/bank-accounts">Bank accounts setup</Link>. Each shop already has its own cash drawer, UPI and card-machine accounts.</p></li>
+        <li><h3>Products and contacts</h3><p>Add <Link to="/portal/inventory">products</Link> and <Link to="/portal/parties">customers and suppliers</Link>, so they appear in the drop-down lists.</p></li>
+        <li><h3>Loans</h3><p>Record loans in <Link to="/portal/settlements">Borrowing &amp; Lending</Link> and set the interest rate. Each month record the instalment; Tenali splits it into the part that reduces the loan and the interest.</p></li>
+      </ol>
+    </section>
+    <section className="ops-card">
+      <div className="ops-card-head"><h2>Every day</h2></div>
+      <ol className="acct-steps">
+        <li><h3>Buy stock</h3><p><Link to="/portal/purchases">Purchases</Link> adds the stock and tracks what you owe the supplier.</p></li>
+        <li><h3>Sell</h3><p><Link to="/portal/billing">Sales &amp; Quotations</Link> takes the stock out and records the money received, or what the customer owes.</p></li>
+        <li><h3>Collect and pay</h3><p>Record customer payments in <Link to="/portal/receivables">Customer collections</Link>, and rent, salaries and supplier payments in <Link to="/portal/business-payments">Expenses</Link>.</p></li>
+        <li><h3>Returns</h3><p>When a customer brings goods back from a paid bill, use <Link to="/portal/accounting/returns">Sales returns</Link>: the stock comes back and the refund leaves the account you choose.</p></li>
+      </ol>
+    </section>
+    <section className="ops-card">
+      <div className="ops-card-head"><h2>Every month</h2></div>
+      <ol className="acct-steps">
+        <li><h3>Check the balances</h3><p>Compare each balance in <Link to="/portal/accounts">Cash &amp; bank</Link> with the cash drawer, bank statement and card machine report.</p></li>
+        <li><h3>Card payouts</h3><p>Record what the bank actually received in <Link to="/portal/accounting/card-settlements">Card settlements</Link>; the fee is counted as bank and card fees.</p></li>
+        <li><h3>Spending</h3><p>The summary at the top of <Link to="/portal/business-payments">Expenses</Link> adds up expenses, supplier payments, fees and loan interest.</p></li>
+        <li><h3>Share with your accountant</h3><p>Download the sales, purchase and GST registers from <Link to="/portal/reports">Reports &amp; exports</Link>.</p></li>
+      </ol>
+    </section>
+  </AccountingShell>;
+}
+
+function BooksAccountingGuide() {
   return <AccountingShell title="Getting started with accounting" help={guideHelp}
     intro="Tenali keeps Tally-style books for you. Most entries are created automatically from billing, purchases, payments and loans.">
     <section className="ops-card">

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { todayLabel, yesterdayLabel } from "../features/setupProgress";
-import type { BooksStartPreview, BooksStatus } from "../types";
+import type { BooksStartPreview, BooksStatus, LoanTerm } from "../types";
 import { BOOKS_BENEFITS, BenefitList, RequestButton, useOpenRequests } from "./TenantRequests";
 
 const rupees = (value: number | string | null | undefined) =>
@@ -26,6 +26,7 @@ export function CompanyBooksSetup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [loans, setLoans] = useState<LoanTerm[]>([]);
   const requests = useOpenRequests(Boolean(status?.can_manage));
 
   const load = async () => {
@@ -35,7 +36,10 @@ export function CompanyBooksSetup() {
       setError(failure instanceof Error ? failure.message : "Could not load the books.");
     }
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    api.loanTerms().then(result => setLoans(result.items)).catch(() => setLoans([]));
+  }, []);
 
   const run = async (action: () => Promise<BooksStatus>, done: string) => {
     setBusy(true); setError(""); setMessage("");
@@ -78,14 +82,22 @@ export function CompanyBooksSetup() {
     type, items: status.standard_ledgers.filter(ledger => ledger.type === type),
   })).filter(group => group.items.length);
 
+  const ledgers = status.books_on;
+  const ledgerFor = (loan: LoanTerm) => status.loan_accounts.find(item => item.party_id === loan.party_id
+    && item.side === (loan.side === "borrow" ? "liability" : "asset"));
+
   return <section id="books" className="company-setup-section">
-    <h2>Accounts &amp; Ledgers</h2>
-    <p className="ops-copy-note">
+    <h2>{ledgers ? <>Accounts &amp; Ledgers</> : <>Money accounts &amp; loans</>}</h2>
+    {!ledgers ? <p className="ops-copy-note">
+      This business uses <strong>simple accounting</strong>: Tenali keeps the balance of every cash drawer, UPI, card machine and bank
+      account, and what is still owed on each loan. There are no ledgers. Turn on the full books below if you want profit &amp; loss,
+      a balance sheet and GST reports from Tenali.
+    </p> : <p className="ops-copy-note">
       The <strong>books</strong> are the record of every rupee that comes in or goes out. A <strong>ledger</strong> is one page
       in the books for one thing: a bank account, the shop cash drawer, a loan, sales, rent and so on. Once the books are on,
       every sale, purchase, payment and loan writes itself into the right pages automatically, and the reports in
       {" "}<Link to="/portal/accounting/guide">Accounting</Link> show what you own, what you owe and your profit.
-    </p>
+          </p>}
     {error ? <p className="ops-copy-note" role="alert">{error}</p> : null}
     {message ? <p className="ops-copy-note" role="status">{message}</p> : null}
 
@@ -181,37 +193,43 @@ export function CompanyBooksSetup() {
     </form> : null}
 
     <h3>Money accounts</h3>
-    <p className="ops-copy-note">Every cash drawer, UPI, card machine and bank account. A ✓ means it has its own ledger page.</p>
+    <p className="ops-copy-note">Every cash drawer, UPI, card machine and bank account.{ledgers ? " A ✓ means it has its own ledger page." : ""}</p>
     {status.money_accounts.length ? <table className="ops-table">
-      <thead><tr><th>Account</th><th>Type</th><th>Where</th><th>Balance</th><th>In the books</th></tr></thead>
+      <thead><tr><th>Account</th><th>Type</th><th>Where</th><th>Balance</th>{ledgers ? <th>In the books</th> : null}</tr></thead>
       <tbody>{status.money_accounts.map(account => <tr key={account.id}>
         <td>{account.name}{account.is_main_bank ? " (main bank)" : ""}</td>
         <td>{KIND_LABEL[account.kind] ?? account.kind}</td>
         <td>{account.store_name ?? "Company"}</td>
         <td>{rupees(account.balance)}</td>
-        <td>{account.linked ? "✓ linked" : "not yet"}</td>
+        {ledgers ? <td>{account.linked ? "✓ linked" : "not yet"}</td> : null}
       </tr>)}</tbody>
     </table> : <p className="ops-copy-note">No money accounts yet.</p>}
 
-    <h3>Loan accounts</h3>
-    <p className="ops-copy-note">Each lender (a bank or person you borrowed from) and each borrower (someone you lent to) gets its own
-      ledger page the first time a loan is recorded. Set the interest rate and monthly instalment in{" "}
-      <Link to="/portal/settlements">Borrowing &amp; Lending</Link>.</p>
-    {status.loan_accounts.length ? <ul>{status.loan_accounts.map(loan => <li key={`${loan.party_id}-${loan.side}`}>
-      {loan.side === "liability" ? "Loan from " : "Loan given to "}<strong>{loan.party_name}</strong>
-      {loan.annual_rate ? ` · ${Number(loan.annual_rate)}% a year` : " · no interest rate set"}</li>)}</ul>
-      : <p className="ops-copy-note">No loans yet.</p>}
+    <h3>Loans</h3>
+    <p className="ops-copy-note">Money the business borrowed from a bank or person, and money it lent to someone.
+      {ledgers ? " Each lender and borrower gets its own ledger page the first time a loan is recorded." : ""} Record a new loan, set
+      the interest rate and record instalments in <Link to="/portal/settlements">Borrowing &amp; Lending</Link>.</p>
+    {loans.length ? <table className="ops-table">
+      <thead><tr><th>Who</th><th>Which way</th><th>Still to be repaid</th><th>Interest</th>{ledgers ? <th>Ledger page</th> : null}</tr></thead>
+      <tbody>{loans.map(loan => <tr key={`${loan.party_id}-${loan.side}`}>
+        <td>{loan.party_name}</td>
+        <td>{loan.side === "borrow" ? "We borrowed (we owe them)" : "We lent (they owe us)"}</td>
+        <td>{rupees(loan.outstanding)}</td>
+        <td>{Number(loan.annual_rate) ? `${Number(loan.annual_rate)}% a year` : "not set yet"}</td>
+        {ledgers ? <td>{ledgerFor(loan)?.ledger_name ?? "—"}</td> : null}
+      </tr>)}</tbody>
+    </table> : <p className="ops-copy-note">No loans yet. <Link to="/portal/settlements">Record a loan</Link></p>}
 
-    <details>
+    {ledgers ? <details>
       <summary>Standard ledgers ({status.standard_ledgers.filter(ledger => ledger.ready).length} of {status.standard_ledgers.length} ready)</summary>
       {groups.map(group => <div key={group.type}>
         <h4>{TYPE_LABEL[group.type]}</h4>
         <ul>{group.items.map(ledger => <li key={ledger.code}>{ledger.name}{ledger.ready ? "" : " (created when the books are opened)"}</li>)}</ul>
       </div>)}
-    </details>
+    </details> : null}
 
     {status.can_manage && (status.books_on || status.has_history) ? <div className="ops-copy-note">
-      <h3>Stop the books or start again</h3>
+      <h3>{ledgers ? "Stop the books or start again" : "Start again"}</h3>
       <p>These ask the Tenali team to do it for you. A ticket is raised, two Tenali admins must approve, and you get a notification when it is done.</p>
       {status.books_on ? <>
         <p><strong>Stop using the books.</strong> Removes only the accounting records. Sales, purchases, payments, stock and money balances stay

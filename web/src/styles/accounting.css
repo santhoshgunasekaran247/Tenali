@@ -82,3 +82,28 @@
 .acct-ledger-off { max-width: 46rem; }
 .acct-ledger-off h1 { margin-bottom: 0.75rem; }
 .acct-ledger-off p { line-height: 1.55; }
+
+/* Slim accounting bar; the grouped menu opens as an overlay so it never pushes the screen down. */
+.acct-menu { position: relative; z-index: 30; }
+.acct-menu-bar { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 0.4rem 0.75rem; border: 1px solid var(--line, #d8dee6);
+  border-radius: 10px; background: var(--surface-muted, #f6f8fb); }
+.acct-menu-toggle { display: inline-flex; align-items: center; gap: 0.6rem; border: 0; background: none; padding: 0.25rem 0; cursor: pointer;
+  font: inherit; color: var(--ink, #1d2733); min-height: 32px; }
+.acct-menu-label { font-weight: 700; font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted, #5b6472); }
+.acct-menu-current { font-size: 0.92rem; }
+.acct-menu-caret { font-size: 0.8rem; transition: transform 0.15s ease; }
+.acct-menu-open .acct-menu-caret { transform: rotate(180deg); }
+.acct-mode-chip { margin-left: auto; padding: 0.15rem 0.7rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; cursor: help; }
+.acct-mode-chip.acct-mode-simple { background: #eef4fb; color: var(--brand, #1f4e79); }
+.acct-mode-chip.acct-mode-books { background: #e8f5ee; color: #1d6b43; }
+.acct-menu-panel { position: absolute; left: 0; right: 0; top: calc(100% + 6px); background: #fff; border: 1px solid var(--line, #d8dee6);
+  border-radius: 10px; box-shadow: 0 14px 32px rgba(20, 34, 51, 0.18); overflow: hidden; }
+/* Invisible bridge so the pointer can travel from the bar to the panel without closing it. */
+.acct-menu-panel::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
+.acct-menu-panel[hidden] { display: none; }
+.acct-menu-panel > .acct-tab-groups { background: #fff; margin: 0; border: 0; box-shadow: none; }
+.acct-menu-panel > .acct-mode { margin: 0; border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; box-shadow: none; }
+@media (max-width: 760px) {
+  .acct-menu-current { font-size: 0.85rem; }
+  .acct-mode-chip { margin-left: 0; }
+}

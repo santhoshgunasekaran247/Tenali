@@ -4407,3 +4407,14 @@ nav.acct-tabs .acct-tab-active, nav.acct-tabs .acct-tab.acct-tab-active:hover, .
 .setup-lists p { margin: 0; }
 .books-choice { max-width: 1080px; display: grid; gap: 14px; }
 .books-choice h1 { margin-bottom: 0; }
+
+/* Company details: the section links are grouped so related settings sit together. */
+.company-setup-nav-grouped { align-items: stretch; gap: 0; }
+.company-setup-nav-group { display: inline-flex; align-items: center; gap: 2px; padding-right: 14px; margin-right: 14px; border-right: 1px solid var(--site-border); }
+.company-setup-nav-group:last-child { border-right: 0; margin-right: 0; }
+.company-setup-nav-label { padding: 0 6px 0 0; color: var(--site-muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+@media (max-width: 760px) {
+  .company-setup-nav-group { flex: 0 0 auto; }
+}
+.storefront-design-back { display: inline-block; margin-bottom: 4px; color: var(--site-primary); font-size: 13px; font-weight: 600; text-decoration: none; }
+.storefront-design-back:hover, .storefront-design-back:focus-visible { text-decoration: underline; }
