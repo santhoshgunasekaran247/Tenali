@@ -76,8 +76,9 @@ Phase 0 changes documentation only. It does not activate AI, call OpenAI, or cha
   Disabling either feature does not disable the workspace or revoke staff access.
 - Keep **Company Setup -> Operations Portal** as the tenant-admin settings location.
   Add an AI switch and make the existing storefront switch platform-aware.
-- A platform-disabled feature appears off with a disabled control, a
-  **Contact platform** tag, and an accessible explanation. The tenant cannot override it.
+- A platform-disabled AI or books feature appears off with a disabled control, a plain
+  explanation and a **Request** button that raises a request ticket (after a confirmation).
+  The tenant cannot override it. The storefront still shows a **Contact platform** tag.
 - AI interprets requests; existing Tenali schemas/services enforce business rules;
   the authenticated user approves a specific draft; existing services execute.
 - Do not change business tables, posting rules, tax calculations, invoice generation,
@@ -166,8 +167,9 @@ the platform confirmation. Do not overwrite preferences when composing status re
 ### 3.3 Tenant settings and API enforcement
 
 - Show effective state and, when relevant, the saved tenant preference separately.
-- When platform-blocked: checkbox disabled/off; tag **Contact platform**;
-  description "Disabled by Tenali Platform. Contact the platform administrator."
+- When platform-blocked: checkbox disabled/off; a **Request Tenali AI** button raises an
+  `enable_ai` request ticket. Allowing AI in the platform's feature controls resolves it.
+- Switching AI on or off asks for confirmation and notifies the workspace owners/admins and the platform.
 - Use a platform-configured support URL/email; if none is configured, show the
   explanation without inventing a destination. Validate allowed URL schemes.
 - Tenant controls require owner/admin; other users can read a sanitized status.

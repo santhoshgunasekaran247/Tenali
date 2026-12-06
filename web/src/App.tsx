@@ -1,7 +1,6 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 import { Header } from "./components/Header";
-import { BooksGate } from "./components/BooksGate";
 import { SeoMetadata } from "./components/SeoMetadata";
 import { RequireWorkspace,StorefrontRoot,useAuth } from "./features/auth";
 import { tenantApiOrigin, tenantBase } from "./features/tenantTransport";
@@ -154,8 +153,8 @@ export default function App() {
         <Route path="/portal/reports" element={<ReportsPage />} />
         </Route>
         <Route path="/portal/purchase-requests" element={<PurchaseRequestsPage />} />
-        <Route path="/portal/purchases" element={<BooksGate action="purchase"><PurchasesPage /></BooksGate>} />
-        <Route path="/portal/billing" element={<BooksGate action="sale"><BillingPage /></BooksGate>} />
+        <Route path="/portal/purchases" element={<PurchasesPage />} />
+        <Route path="/portal/billing" element={<BillingPage />} />
         <Route path="/portal/company" element={<CompanySetupPage />} />
         <Route path="/portal/setup" element={<SetupWizardPage />} />
         <Route path="/portal/storefront-design" element={<StorefrontDesignPage />} />

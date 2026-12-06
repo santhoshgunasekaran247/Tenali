@@ -18,7 +18,7 @@ test("platform denial always locks tenant controls; global AI off also locks", (
   }
   assert.equal(platformLocked({ platform_allowed: true, reason: "platform_ai_disabled" }), true);
   assert.equal(platformLocked({ platform_allowed: true, reason: "tenant_disabled" }), false);
-  assert.match(featureExplanation({ platform_allowed: false }), /Contact the platform administrator/);
+  assert.match(featureExplanation({ platform_allowed: false }), /Send a request/);
 });
 
 test("AI rollout is not advertised as running", () => {
@@ -36,6 +36,13 @@ test("platform AI route, separate client controls and disabled tenant switches a
   assert.match(company, /<TenantAISettings/);
   assert.match(src("components/TenantAISettings.tsx"), /expected_version: features\.ai_settings_version/);
   assert.match(src("components/PlatformWorkspaceFeatures.tsx"), /expected_version: status\.version/);
+  const books = src("components/PlatformWorkspaceFeatures.tsx");
+  assert.match(books, /\["ai", "storefront", "books"\]/);
+  assert.match(books, /disabled=\{busy \|\| locked\}/);
+  assert.match(src("components/TenantAISettings.tsx"), /<RequestButton kind="enable_ai"/);
+  const setup = src("components/CompanyBooksSetup.tsx");
+  for (const kind of ["enable_books", "remove_books", "accounting_only", "start_from_scratch"]) assert.match(setup, new RegExp(`kind="${kind}"`));
+  assert.doesNotMatch(src("App.tsx"), /BooksGate/);
 });
 
 test("platform AI separates navigation, preserves mounted edits and collapses detailed controls", () => {

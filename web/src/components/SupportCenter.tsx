@@ -4,6 +4,7 @@ import { Bell, CheckCheck, Lock, MessageSquarePlus, Send, Trash2 } from "lucide-
 import { FloatingAlert, useNotifications } from "./Notifications";
 import { accountRequest } from "../features/shop";
 import { tenantFetch } from "../features/tenantTransport";
+import type { CompanyFeatures } from "../types";
 import { useDismissOutside } from "../features/useDismissOutside";
 
 export type Scope = "tenant" | "platform";
@@ -16,9 +17,14 @@ export type Ticket = {
   id: string; ticket_number: number; company_id: string; company_name: string; tenant_slug: string; subject: string;
   status: TicketStatus; assigned_group: "support" | "admin" | null; created_by_name: string;
   created_at: string; updated_at: string; comment_count: number;
+  /** tenant_request: raised by the workspace from a request button (books, AI, reset); platform_ticket: raised by the Tenali team. */
+  origin?: "platform_ticket" | "tenant_request"; request_kind?: RequestKind | null;
   comments?: Array<{ id: string; author_kind: "tenant" | "platform" | "system"; author_name: string; body: string; created_at: string }>;
 };
 type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
+type RequestKind = "enable_books" | "enable_ai" | "remove_books" | "start_from_scratch" | "accounting_only";
+const REQUEST_LABEL: Record<RequestKind, string> = { enable_books: "Switch on the books", enable_ai: "Switch on Tenali AI",
+  remove_books: "Remove books only", accounting_only: "Clear accounting, keep setup", start_from_scratch: "Start from scratch" };
 export type Query = {
   id: string; query_number: number; company_id: string; company_name: string; tenant_slug: string; origin: "tenant" | "announcement";
   subject: string; status: "open" | "closed"; created_by_name: string; started_by_platform: boolean; closed_by_name: string | null;
@@ -191,6 +197,38 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
       if (result) { setRaising(false); setRaise({ subject: "", body: "", company_id: "", assigned_group: "support" }); select(result.id); }
     });
   };
+  /** Carry out a workspace's request: allow the feature (the ticket resolves itself) or send the reset for a second admin's approval. */
+  const handleRequest = (current: Ticket) => {
+    const kind = current.request_kind;
+    if (!kind) return;
+    if (kind === "enable_books" || kind === "enable_ai") {
+      const key = kind === "enable_books" ? "books" : "ai";
+      if (!window.confirm(`${REQUEST_LABEL[kind]} for ${current.company_name}?\n\nThe request is resolved and the workspace owners and admins are notified.`)) return;
+      void act(async () => {
+        const features = await accountRequest<CompanyFeatures>(`/workspaces/${current.company_id}/features`, undefined, "platform");
+        const status = features[key];
+        if (!status) throw new Error("This server does not offer that feature yet.");
+        if (status.platform_allowed) return supportRequest<Ticket>(scope, `/tickets/${current.id}/comments`, { method: "POST",
+          body: JSON.stringify({ body: "This is already available for your workspace. You can switch it on in Company setup.", status: "resolved" }) });
+        await accountRequest(`/workspaces/${current.company_id}/features`, { method: "PATCH",
+          body: JSON.stringify({ feature_key: key, platform_allowed: true, expected_version: status.version }) }, "platform");
+        return supportRequest<Ticket>(scope, `/tickets/${current.id}`);
+      });
+      return;
+    }
+    const typed = window.prompt(`Send "${REQUEST_LABEL[kind]}" for ${current.company_name} for approval?\n\nNothing changes until a different platform admin approves it under Approvals.\n\nType the workspace address "${current.tenant_slug}" to confirm:`);
+    if (typed === null) return;
+    const path = kind === "remove_books" ? "remove-books" : "start-from-scratch";
+    const body = { confirm_slug: typed.trim(), reason: `Workspace request T-${current.ticket_number}`, ticket_id: current.id,
+      ...(kind === "remove_books" ? {} : { mode: kind === "accounting_only" ? "accounting_only" : "full" }) };
+    void act(async () => {
+      await accountRequest(`/workspaces/${current.company_id}/${path}`, { method: "POST", body: JSON.stringify(body) }, "platform");
+      return supportRequest<Ticket>(scope, `/tickets/${current.id}`);
+    });
+  };
+  const requestOpen = ticket?.origin === "tenant_request" && ticket.request_kind && (ticket.status === "open" || ticket.status === "in_progress");
+  const enableKind = ticket?.request_kind === "enable_books" || ticket?.request_kind === "enable_ai";
+  const canHandle = enableKind ? can("workspaces.manage") : can("workspaces.request_reset") && can("workspaces.manage");
   const canComment = scope === "platform" ? can("tickets.reply") : ticket?.status !== "closed";
   // The details typed when the ticket was raised are its first comment; show them as the overview.
   const [overview, ...comments] = ticket?.comments ?? [];
@@ -218,7 +256,7 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
           <small>{scope === "platform" ? `${item.company_name} · ` : ""}{item.assigned_group ? `${item.assigned_group} group · ` : ""}{when(item.updated_at)}</small>
           <span className={`platform-status ticket-${item.status}`}>{STATUS_LABELS[item.status]}</span>
         </button></li>)}
-        {!loaded ? <li className="support-empty"><p>Loading tickets?</p></li> : !items.length ? <li className="support-empty"><p>No tickets{filter ? " with this status" : " yet"}.</p></li> : null}</ul>
+        {!loaded ? <li className="support-empty"><p>Loading tickets…</p></li> : !items.length ? <li className="support-empty"><p>No tickets{filter ? " with this status" : " yet"}.</p></li> : null}</ul>
       {ticket ? <article className="ops-card support-thread" aria-label={`Ticket T-${ticket.ticket_number}`}>
         <header className="support-thread-head"><div><span className="support-thread-number">T-{ticket.ticket_number}</span><h3>{ticket.subject}</h3></div>
           <span className={`platform-status ticket-${ticket.status}`}>{STATUS_LABELS[ticket.status]}</span></header>
@@ -227,13 +265,17 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
           {overview ? <p>{overview.body}</p> : <p className="social-caption">No details were given.</p>}
           <dl>
             <div><dt>Workspace</dt><dd>{ticket.company_name}</dd></div>
-            <div><dt>Raised by</dt><dd>{ticket.created_by_name} (Tenali team)</dd></div>
+            <div><dt>Raised by</dt><dd>{ticket.created_by_name} ({ticket.origin === "tenant_request" ? ticket.company_name : "Tenali team"})</dd></div>
+            {ticket.request_kind ? <div><dt>Request</dt><dd>{REQUEST_LABEL[ticket.request_kind]}</dd></div> : null}
             <div><dt>Raised on</dt><dd>{when(ticket.created_at)}</dd></div>
             <div><dt>Assigned to</dt><dd>{ticket.assigned_group ? `${ticket.assigned_group === "admin" ? "Admin" : "Support"} group` : "Not assigned"}</dd></div>
           </dl>
           {scope === "platform" && can("tickets.manage") ? <label className="support-filter">Assigned group<select value={ticket.assigned_group || ""} disabled={busy}
             onChange={event => void act(() => supportRequest<Ticket>(scope, `/tickets/${ticket.id}/comments`, { method: "POST", body: JSON.stringify({ assigned_group: event.target.value || null, change_group: true }) }))}>
             <option value="">Unassigned</option><option value="support">Support</option><option value="admin">Admin</option></select></label> : null}
+          {scope === "platform" && requestOpen && canHandle ? <div className="shop-actions">
+            <button type="button" className="btn" disabled={busy} onClick={() => handleRequest(ticket)}>{enableKind ? `Allow: ${REQUEST_LABEL[ticket.request_kind!]}` : `Send for approval: ${REQUEST_LABEL[ticket.request_kind!]}`}</button>
+            <span className="social-caption">{enableKind ? "Resolves this request and notifies the workspace." : "A second admin approves under Approvals; this ticket resolves when it runs."}</span></div> : null}
         </section>
         <h4 className="support-comments-title">Comments ({comments.filter(comment => comment.author_kind !== "system").length})</h4>
         {!comments.length ? <p className="social-caption">No comments yet.</p> : null}
@@ -352,11 +394,11 @@ export function QueriesPanel({ scope, permissions = [] }: { scope: Scope; permis
 }
 
 type Approval = {
-  id: string; workspace_slug: string; workspace_name: string; action: "start_from_scratch" | "delete_workspace"; options: { mode?: string; keep_parties?: boolean };
+  id: string; workspace_slug: string; workspace_name: string; action: "start_from_scratch" | "delete_workspace" | "remove_books"; options: { mode?: string; keep_parties?: boolean };
   reason: string; status: string; result: Record<string, unknown> | null; error: string | null; created_at: string; decided_at: string | null;
-  requested_by: string; requested_by_name: string; decided_by_name: string | null;
+  requested_by: string; requested_by_name: string; decided_by_name: string | null; ticket_id?: string | null; ticket_number?: number | null;
 };
-const ACTION_TEXT = { start_from_scratch: "Start from scratch", delete_workspace: "Delete workspace" };
+const ACTION_TEXT = { start_from_scratch: "Start from scratch", delete_workspace: "Delete workspace", remove_books: "Remove books only" };
 
 export function PlatformApprovals({ adminId, permissions }: { adminId: string; permissions: string[] }) {
   const [items, setItems] = useState<Approval[]>([]);
@@ -375,16 +417,18 @@ export function PlatformApprovals({ adminId, permissions }: { adminId: string; p
     void accountRequest(`/approvals/${approval.id}/${approve ? "approve" : "reject"}`, { method: "POST", body: JSON.stringify(body) }, "platform")
       .then(() => { changed(); return load(); }).catch(failure => { setError(String(failure)); void load(); }).finally(() => setBusy(false));
   };
-  const describe = (approval: Approval) => approval.action === "start_from_scratch"
+  const describe = (approval: Approval) => approval.action === "remove_books"
+    ? "Remove the ledgers, vouchers, opening balances and day-end closings only. Sales, purchases, payments, stock, money accounts and contacts stay; the workspace can open the books again from that day."
+    : approval.action === "start_from_scratch"
     ? approval.options.mode === "accounting_only" ? "Accounting only: remove sales, purchases, payments, stock and the books; keep money accounts, contacts, catalog and all setup."
       : `Full: remove all transactions, money accounts${approval.options.keep_parties ? "" : ", customers and suppliers"} and the books; keep the catalog, stores, team and website.`
     : "Delete the workspace, every record and its uploaded files permanently.";
   return <section aria-labelledby="platform-approvals-heading">
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}
-    <div className="platform-section-title"><h2 id="platform-approvals-heading">Approvals</h2><p>Start from scratch and workspace deletion need two people: one platform admin requests it from Client administration and a different admin or the owner approves it here.</p></div>
+    <div className="platform-section-title"><h2 id="platform-approvals-heading">Approvals</h2><p>Removing the books, start from scratch and workspace deletion need two people: one platform admin requests it from Client administration and a different admin or the owner approves it here.</p></div>
     <div className="platform-client-list">{items.map(approval => <article key={approval.id} className="platform-client-card">
       <div><h3>{ACTION_TEXT[approval.action]} · {approval.workspace_name}</h3><p>{describe(approval)}</p>
-        <p className="social-caption">Requested by {approval.requested_by_name} on {when(approval.created_at)}{approval.reason ? ` · Reason: ${approval.reason}` : ""}
+        <p className="social-caption">Requested by {approval.requested_by_name} on {when(approval.created_at)}{approval.reason ? ` · Reason: ${approval.reason}` : ""}{approval.ticket_number ? <> · <Link to={`/platform/tickets?ticket=${approval.ticket_id}`}>Request T-{approval.ticket_number}</Link></> : null}
           {approval.decided_by_name ? ` · ${approval.status} by ${approval.decided_by_name} on ${when(approval.decided_at || approval.created_at)}` : ""}</p>
         {approval.error ? <p className="social-caption" role="alert">Failed: {approval.error}</p> : null}
         {approval.result && Array.isArray(approval.result.file_errors) && approval.result.file_errors.length ? <p className="social-caption" role="alert">File storage clean-up problems: {(approval.result.file_errors as string[]).join("; ")}</p> : null}

@@ -5,34 +5,36 @@ from fastapi import HTTPException
 
 from app.services import books_setup
 
+COMPANY = "00000000-0000-0000-0000-000000000001"
+USER = "00000000-0000-0000-0000-000000000002"
 
-def company_row(active=False, started=None):
-    return {"cash_gl_active": active, "books_started_at": started}
+
+def tenant_db(platform_allowed):
+    db = MagicMock()
+    db.info = {"tenant_context": {"role": "owner", "company_id": COMPANY, "user_id": USER}}
+    db.execute.return_value.scalar.return_value = platform_allowed
+    return db
 
 
+@patch.object(books_setup, "authorize_scoped_reviewer")
 @patch.object(books_setup, "self_serve_enabled", return_value=True)
 @patch.object(books_setup.cash_gl, "available", return_value=True)
-class AssertBooksOpenTests(unittest.TestCase):
-    def guard(self, row, trading=False):
-        db = MagicMock()
-        db.execute.return_value.scalar.return_value = trading
-        with patch.object(books_setup, "_company", return_value=row):
-            books_setup.assert_books_open(db, "company-1", "sale")
+class BooksPlatformGateTests(unittest.TestCase):
+    def test_sales_and_purchases_no_longer_wait_for_the_books(self, *_):
+        self.assertFalse(hasattr(books_setup, "assert_books_open"))
 
-    def test_new_company_with_books_closed_is_blocked(self, *_):
-        with self.assertRaises(HTTPException) as caught:
-            self.guard(company_row())
-        self.assertEqual(caught.exception.status_code, 409)
-        self.assertIn("Open the books before the first sale", caught.exception.detail)
+    def test_platform_can_keep_books_closed_for_a_workspace(self, *_):
+        with patch.object(books_setup, "_company", return_value={"cash_gl_active": False}):
+            with self.assertRaises(HTTPException) as caught:
+                books_setup._identity(tenant_db(False))
+        self.assertEqual(caught.exception.status_code, 403)
+        self.assertIn("Request the books", caught.exception.detail)
 
-    def test_open_or_started_books_and_trading_companies_pass(self, *_):
-        self.guard(company_row(active=True))
-        self.guard(company_row(started="2025-01-01"))
-        self.guard(company_row(), trading=True)
-
-    def test_guard_is_off_when_books_feature_unavailable(self, available, _):
-        available.return_value = False
-        self.guard(company_row())
+    def test_allowed_or_missing_control_and_books_already_on_pass(self, *_):
+        for allowed, books_on in ((True, False), (None, False), (False, True)):
+            with self.subTest(allowed=allowed, books_on=books_on), \
+                    patch.object(books_setup, "_company", return_value={"cash_gl_active": books_on}):
+                self.assertEqual(books_setup._identity(tenant_db(allowed))[0], COMPANY)
 
 
 if __name__ == "__main__":

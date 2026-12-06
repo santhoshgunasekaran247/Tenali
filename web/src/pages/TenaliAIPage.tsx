@@ -258,8 +258,7 @@ export function TenaliAIPage() {
     {notice ? <FloatingAlert tone="success">{notice}</FloatingAlert> : null}
     {!features ? <p>Loading AI availability...</p> : !features.ai.effective_enabled ? <section className="ops-card" role="status">
       <p>{featureExplanation(features.ai)}</p><p>Saved history remains accessible.</p>
-      {auth.user?.role === "owner" || auth.user?.role === "admin" ? <Link to="/portal/company#portal-settings">Company AI settings</Link> : null}
-      {features.support_url ? <p><a href={features.support_url}>Contact platform</a></p> : null}
+      {auth.user?.role === "owner" || auth.user?.role === "admin" ? <Link to="/portal/company#portal-settings">{features.ai.platform_allowed ? "Company AI settings" : "Request Tenali AI in Company AI settings"}</Link> : <p>Ask your owner or admin to switch it on.</p>}
     </section> : null}
     {viewer ? <p>Read-only members can view their own history but cannot create conversations or send messages.</p> : null}
     <div className={`ai-workspace${historyOpen ? " ai-history-open" : ""}`}>

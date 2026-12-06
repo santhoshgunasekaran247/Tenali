@@ -14,11 +14,11 @@ import { NotificationBell, NotificationsPanel, PlatformApprovals, PlatformBroadc
 
 type Admin = { id: string; email: string; display_name: string; role: "owner" | "admin" | "support"; permissions: string[] };
 type Workspace = { id: string; company_name: string; tenant_slug: string; is_active: boolean };
-type ResetRequest = { workspace: Workspace; action: "start_from_scratch" | "delete_workspace"; mode: "full" | "accounting_only"; keep_parties: boolean; reason: string; confirm_slug: string };
+type ResetRequest = { workspace: Workspace; action: "start_from_scratch" | "delete_workspace"; mode: "full" | "accounting_only" | "books_only"; keep_parties: boolean; reason: string; confirm_slug: string };
 type Section = "clients" | "ai" | "authentication" | "policies" | "queries" | "tickets" | "notifications" | "approvals" | "users";
 const SECTIONS: Record<Section, { path: string; title: string; text: string; permission: string }> = {
   clients: { path: "/platform", title: "Client administration", text: "Manage client workspaces and their availability.", permission: "workspaces.view" },
-  approvals: { path: "/platform/approvals", title: "Approvals", text: "Two-person approval for starting a workspace from scratch or deleting it.", permission: "workspaces.view" },
+  approvals: { path: "/platform/approvals", title: "Approvals", text: "Two-person approval for removing a workspace's books, starting it from scratch or deleting it.", permission: "workspaces.view" },
   queries: { path: "/platform/queries", title: "Queries", text: "Questions from workspace owners and admins. Reply in the chat; close a query when it is answered. A query closes automatically if the workspace does not answer your reply within 2 days.", permission: "queries.view" },
   tickets: { path: "/platform/tickets", title: "Tickets", text: "Tickets the Tenali team raises for a workspace, with comments and status.", permission: "tickets.view" },
   notifications: { path: "/platform/notifications", title: "Notifications", text: "Platform alerts and notifications sent to workspaces.", permission: "notifications.view" },
@@ -79,12 +79,14 @@ export function PlatformAdminPage() {
     event.preventDefault();
     if (!reset) return;
     const { workspace, action } = reset;
-    const body = action === "start_from_scratch"
+    const booksOnly = action === "start_from_scratch" && reset.mode === "books_only";
+    const body = action === "start_from_scratch" && !booksOnly
       ? { confirm_slug: reset.confirm_slug, mode: reset.mode, keep_parties: reset.keep_parties, reason: reset.reason }
       : { confirm_slug: reset.confirm_slug, reason: reset.reason };
+    const path = booksOnly ? `/workspaces/${workspace.id}/remove-books`
+      : action === "start_from_scratch" ? `/workspaces/${workspace.id}/start-from-scratch` : `/workspaces/${workspace.id}`;
     setBusy(true); setError(""); setNotice("");
-    void accountRequest(action === "start_from_scratch" ? `/workspaces/${workspace.id}/start-from-scratch` : `/workspaces/${workspace.id}`,
-      { method: action === "start_from_scratch" ? "POST" : "DELETE", body: JSON.stringify(body) }, "platform")
+    void accountRequest(path, { method: action === "delete_workspace" ? "DELETE" : "POST", body: JSON.stringify(body) }, "platform")
       .then(() => { setReset(null); setNotice(`Request sent for ${workspace.company_name}. Nothing changes until a different platform admin approves it under Approvals.`); })
       .catch(failure => setError(String(failure))).finally(() => setBusy(false));
   };
@@ -115,7 +117,7 @@ export function PlatformAdminPage() {
         : section === "approvals" ? <PlatformApprovals key={admin.id} adminId={admin.id} permissions={admin.permissions} />
         : section === "users" ? <PlatformUsers key={admin.id} admin={admin} />
         : <section aria-labelledby="platform-clients-heading">
-        <div className="platform-section-title"><h2 id="platform-clients-heading">Client workspaces</h2><p>Disabling a client hides its storefront and revokes its staff and shopper sessions. A workspace must be disabled before it can be deleted. Start from scratch and delete need a second platform admin to approve under Approvals.</p></div>
+        <div className="platform-section-title"><h2 id="platform-clients-heading">Client workspaces</h2><p>Disabling a client hides its storefront and revokes its staff and shopper sessions. A workspace must be disabled before it can be deleted. Remove books, start from scratch and delete need a second platform admin to approve under Approvals.</p></div>
         {notice ? <p className="social-caption" role="status">{notice} {notice.startsWith("Request sent") ? <Link to="/platform/approvals">Open Approvals</Link> : null}</p> : null}
         <div className="platform-client-list">{workspaces.map(workspace => <article key={workspace.id} className="platform-client-card"><div><h3>{workspace.company_name}</h3><p>{workspace.tenant_slug}</p></div><span className={`platform-status ${workspace.is_active ? "is-enabled" : ""}`}>{workspace.is_active ? "Active" : "Disabled"}</span>
         {can("workspaces.manage") ? <button disabled={busy} className="btn light" onClick={() => {
@@ -123,12 +125,14 @@ export function PlatformAdminPage() {
           void accountRequest(`/workspaces/${workspace.id}`, { method: "PATCH", body: JSON.stringify({ is_active: !workspace.is_active }) }, "platform")
             .then(refresh).catch(failure => setError(String(failure))).finally(() => setBusy(false));
         }}>{workspace.is_active ? "Disable Workspace" : "Enable Workspace"}</button> : null}
-        {can("workspaces.request_reset") ? <button type="button" disabled={busy} className="btn light" onClick={() => setReset({ workspace, action: "start_from_scratch", mode: "accounting_only", keep_parties: true, reason: "", confirm_slug: "" })}>Start From Scratch</button> : null}
+        {can("workspaces.request_reset") ? <button type="button" disabled={busy} className="btn light" onClick={() => setReset({ workspace, action: "start_from_scratch", mode: "accounting_only", keep_parties: true, reason: "", confirm_slug: "" })}>Remove Books / Start From Scratch</button> : null}
         {can("workspaces.request_reset") && !workspace.is_active ? <button type="button" disabled={busy} className="btn light" onClick={() => setReset({ workspace, action: "delete_workspace", mode: "full", keep_parties: false, reason: "", confirm_slug: "" })}>Delete Workspace</button> : null}
-        {can("ai.view") ? <button type="button" className="btn light" aria-expanded={expandedWorkspace === workspace.id} onClick={() => setExpandedWorkspace(expandedWorkspace === workspace.id ? "" : workspace.id)}>AI / storefront controls</button> : null}
+        {can("ai.view") ? <button type="button" className="btn light" aria-expanded={expandedWorkspace === workspace.id} onClick={() => setExpandedWorkspace(expandedWorkspace === workspace.id ? "" : workspace.id)}>Feature controls</button> : null}
         {reset?.workspace.id === workspace.id ? <form className="ops-form platform-reset-form" onSubmit={sendReset}>
-          <h4>{reset.action === "start_from_scratch" ? `Request: start ${workspace.company_name} from scratch` : `Request: delete ${workspace.company_name} forever`}</h4>
+          <h4>{reset.action === "start_from_scratch" ? `Request: clear ${workspace.company_name}` : `Request: delete ${workspace.company_name} forever`}</h4>
           {reset.action === "start_from_scratch" ? <fieldset><legend>What to clear</legend>
+            <label className="checkbox-label"><input type="radio" name="reset-mode" checked={reset.mode === "books_only"} onChange={() => setReset({ ...reset, mode: "books_only" })} />
+              <span><strong>Books only.</strong> Remove the ledgers, vouchers, opening balances and day-end closings. Keep every sale, purchase, payment, stock, money account, customer, supplier and setting. The owner can open the books again later, starting from that day.</span></label>
             <label className="checkbox-label"><input type="radio" name="reset-mode" checked={reset.mode === "accounting_only"} onChange={() => setReset({ ...reset, mode: "accounting_only" })} />
               <span><strong>Accounting only.</strong> Remove every sale, purchase, payment, expense, stock movement and the books; set all stock to 0. Keep the catalog, money accounts, customers, suppliers, stores, team, domain, Razorpay, sign-in, shipping and store design.</span></label>
             <label className="checkbox-label"><input type="radio" name="reset-mode" checked={reset.mode === "full"} onChange={() => setReset({ ...reset, mode: "full" })} />

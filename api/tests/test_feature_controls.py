@@ -47,6 +47,15 @@ class FeatureConfigTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             TenantAIUpdate(tenant_enabled=True, expected_version=1, platform_allowed=True)
 
+    def test_books_in_use_cannot_be_switched_off_by_the_platform(self):
+        db = Mock()
+        with patch("app.services.feature_controls.company_features", return_value={"books": {"in_use": True}}):
+            with self.assertRaises(HTTPException) as error:
+                save_feature(db, uuid4(), FeatureUpdate(feature_key="books", platform_allowed=False, expected_version=1), uuid4())
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("Remove books", error.exception.detail)
+        self.assertEqual(db.execute.call_count, 1, "Only the policy lock runs; nothing is updated")
+
     def test_effective_feature_truth_table_and_global_ai_kill_switch(self):
         for allowed in (False, True):
             for enabled in (False, True):

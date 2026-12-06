@@ -13,7 +13,6 @@ from app.schemas.purchases import (
     PurchasePaymentCreate,
     PurchaseReceiptConfirm,
 )
-from app.services import books_setup
 from app.services.purchases_service import PurchasesService
 from app.services.document_cancellation import Cancellation,cancel_document
 
@@ -62,10 +61,6 @@ def create_purchase(
     db: Session = Depends(get_db),
 ):
     service = PurchasesService(db)
-    if payload.lines:
-        # A bill without item lines is an old supplier due entered during first-day setup; it is allowed.
-        company = str((db.info.get("tenant_context") or {}).get("company_id") or company_id or "")
-        books_setup.assert_books_open(db, company, "purchase")
     return service.create_purchase(company_id=company_id, payload=payload)
 
 

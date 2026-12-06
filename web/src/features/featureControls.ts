@@ -5,10 +5,11 @@ export function platformLocked(status: FeatureStatus): boolean {
 }
 
 export function featureExplanation(status: FeatureStatus): string {
-  if (platformLocked(status)) return "Disabled by Tenali Platform. Contact the platform administrator.";
+  if (platformLocked(status)) return "Not switched on for this workspace yet. Send a request and the Tenali team will switch it on.";
+  if (status.reason === "books_not_available") return "The books are not offered on this Tenali server yet.";
   if (status.reason === "ai_not_available") return "AI processing is not available yet. Your preference is saved for the assistant rollout.";
-  if (status.reason === "provider_not_configured") return "The AI provider is not configured. Contact the platform administrator.";
-  if (status.reason === "model_not_configured") return "An approved model and its pricing must be configured by the platform administrator.";
+  if (status.reason === "provider_not_configured") return "The Tenali team is still connecting the AI service. Your preference is saved.";
+  if (status.reason === "model_not_configured") return "The Tenali team is still choosing the AI model and its pricing. Your preference is saved.";
   if (status.reason === "workspace_disabled") return "This workspace is disabled.";
   return status.effective_enabled ? "Enabled." : "Disabled in company settings.";
 }

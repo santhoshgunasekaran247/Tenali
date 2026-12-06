@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { todayLabel, yesterdayLabel } from "../features/setupProgress";
 import type { BooksStartPreview, BooksStatus } from "../types";
+import { BOOKS_BENEFITS, BenefitList, RequestButton, useOpenRequests } from "./TenantRequests";
 
 const rupees = (value: number | string | null | undefined) =>
   `₹${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -25,6 +26,7 @@ export function CompanyBooksSetup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const requests = useOpenRequests(Boolean(status?.can_manage));
 
   const load = async () => {
     try {
@@ -71,6 +73,7 @@ export function CompanyBooksSetup() {
       {error ? <p className="ops-copy-note" role="alert">{error}</p> : <p className="ops-copy-note">Loading…</p>}</section>;
   }
 
+  const canStart = status.available && status.platform_allowed !== false && status.can_manage;
   const groups = Object.keys(TYPE_LABEL).map(type => ({
     type, items: status.standard_ledgers.filter(ledger => ledger.type === type),
   })).filter(group => group.items.length);
@@ -86,17 +89,26 @@ export function CompanyBooksSetup() {
     {error ? <p className="ops-copy-note" role="alert">{error}</p> : null}
     {message ? <p className="ops-copy-note" role="status">{message}</p> : null}
 
-    {!status.available && !status.books_on
-      ? <p className="ops-copy-note"><strong>Setting up the books is switched off on this server.</strong> Ask your Tenali administrator.</p>
+    {!status.books_on && status.next_step !== "finish" ? <div className="ops-copy-note">
+      <p><strong>Why switch on the books?</strong> Sales, purchases, stock and payments already work without them. The books add:</p>
+      <BenefitList items={BOOKS_BENEFITS} />
+    </div> : null}
+    {!status.books_on && status.platform_allowed === false ? <div className="ops-copy-note">
+      <p><strong>The books are not switched on for this workspace yet.</strong>{status.can_manage
+        ? " Send a request and the Tenali team will make them available. You get a notification when it is done."
+        : " Ask your owner or admin to request them."}</p>
+      {status.can_manage ? <RequestButton kind="enable_books" open={requests.open} onSent={requests.reload} /> : null}
+    </div> : !status.available && !status.books_on
+      ? <p className="ops-copy-note"><strong>The books are not offered on this Tenali server yet.</strong> Nothing to do on your side.</p>
       : null}
-    {status.available && !status.can_manage && !status.books_on
+    {status.available && status.platform_allowed !== false && !status.can_manage && !status.books_on
       ? <p className="ops-copy-note">Only the owner or an administrator can switch on the books.</p> : null}
 
     {status.next_step === "done" ? <p className="ops-copy-note"><strong>✓ Your books are on.</strong>{" "}
       {status.started_from ? `They started on ${status.started_from}; balances from before that date were carried in as opening balances.`
         : "Everything the business does is being written into the books."}</p> : null}
 
-    {status.next_step === "open" && status.available && status.can_manage ? <div className="ops-copy-note">
+    {status.next_step === "open" && canStart ? <div className="ops-copy-note">
       <p><strong>Step 1 — Open your accounts in the books.</strong> Your company has no sales, purchases or money entries yet,
         so this is the easiest moment. One click will:</p>
       <ul>
@@ -108,11 +120,11 @@ export function CompanyBooksSetup() {
       <p>Add your bank accounts in <Link to="/portal/accounting/bank-accounts">Bank accounts &amp; opening balances</Link> after this
         step, with each bank's closing balance as on yesterday. Put the money you start with into the bank as <em>Owner's money
         (capital)</em> in Accounts.</p>
-      <button className="btn" type="button" disabled={busy} onClick={() => void run(api.openBooks, "Your books are open. All accounts are linked.")}>
+      <button className="btn" type="button" disabled={busy} onClick={() => { if (window.confirm("Open the books now?\n\nFrom now on every sale, purchase, payment and loan is also written into the books. The books cannot simply be switched off later: stopping them needs a request that two Tenali admins approve.")) void run(api.openBooks, "Your books are open. All accounts are linked."); }}>
         {busy ? "Opening…" : "Open my accounts in the books"}</button>
     </div> : null}
 
-    {status.next_step === "start_from_today" && status.available && status.can_manage ? <div className="ops-copy-note">
+    {status.next_step === "start_from_today" && canStart ? <div className="ops-copy-note">
       <p><strong>Start your books from today.</strong> This company already has sales, purchases, stock or money entries.
         Instead of re-entering the past, Tenali counts what you have <em>today</em> and writes it in as opening balances:</p>
       <ul>
@@ -197,5 +209,20 @@ export function CompanyBooksSetup() {
         <ul>{group.items.map(ledger => <li key={ledger.code}>{ledger.name}{ledger.ready ? "" : " (created when the books are opened)"}</li>)}</ul>
       </div>)}
     </details>
+
+    {status.can_manage && (status.books_on || status.has_history) ? <div className="ops-copy-note">
+      <h3>Stop the books or start again</h3>
+      <p>These ask the Tenali team to do it for you. A ticket is raised, two Tenali admins must approve, and you get a notification when it is done.</p>
+      {status.books_on ? <>
+        <p><strong>Stop using the books.</strong> Removes only the accounting records. Sales, purchases, payments, stock and money balances stay
+          as they are and keep working. You can open the books again later; they would start from that day.</p>
+        <RequestButton kind="remove_books" open={requests.open} onSent={requests.reload} light />
+      </> : null}
+      <p><strong>Clear all accounting, keep the setup.</strong> Deletes every sale, purchase, payment and stock movement; stock becomes 0.
+        The product catalog and every setting (website, domain, Razorpay, sign-in, shipping, store design) stay.</p>
+      <RequestButton kind="accounting_only" open={requests.open} onSent={requests.reload} light />
+      <p><strong>Start from scratch.</strong> Also removes money accounts, customers and suppliers. Only the catalog, stores, team and website stay.</p>
+      <RequestButton kind="start_from_scratch" open={requests.open} onSent={requests.reload} light />
+    </div> : null}
   </section>;
 }

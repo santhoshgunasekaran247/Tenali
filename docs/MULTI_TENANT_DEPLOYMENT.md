@@ -355,16 +355,23 @@ preferences are preserved and platform storefront access starts allowed. AI star
 globally off, platform-blocked for each tenant, and tenant opt-in off.
 New workspaces receive the same defaults through a database trigger.
 
-- **Platform -> Client administration -> AI / storefront controls** allows or blocks
-  each feature without suspending the workspace or revoking staff/shopper sessions.
+- **Platform -> Client administration -> Feature controls** allows or blocks AI, the
+  online store and the books (accounting) for each workspace without suspending it or
+  revoking sessions. Books are allowed by default. Once a workspace has opened or started
+  its books they cannot be blocked here; use **Remove Books / Start From Scratch -> Books only**
+  (two platform approvers), after which the workspace can open the books again from that day.
+  Every change notifies the workspace owners/admins; allowing a feature resolves the
+  workspace's open request ticket for it.
 - **Platform -> Tenali AI** (`/platform/ai`) configures global policy, candidate model
   names, request/token/estimated-cost ceilings, output/timeout/retention settings,
   support contact, and per-tenant lower limits. Blank overrides inherit; clearing
   and saving resets them. Stale settings saves return 409 and require reloading.
 - **Company Setup -> Operations Portal -> Tenali AI** saves the tenant preference
   separately from company details. The storefront preference remains under Company
-  Details. Platform-blocked switches appear off/disabled with a **Contact platform**
-  tag; a configured HTTPS or mailto support link is available there.
+  Details. A platform-blocked AI switch shows a **Request Tenali AI** button; Company Setup ->
+  First-day setup shows **Request the books**, plus request buttons to stop using the books,
+  clear the accounting or start from scratch. Each raises a request ticket after a confirmation;
+  resets still need two platform approvers. The storefront keeps its **Contact platform** tag.
 - Public `/catalog/company` reports effective storefront availability; authenticated
   `/company` keeps the saved storefront preference and includes `features` status.
   The company form omits a platform-locked storefront switch on unrelated saves.

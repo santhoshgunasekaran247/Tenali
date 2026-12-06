@@ -27,6 +27,21 @@ refund_settlements sales_gst_mapping_reviews settlements salary_transactions sho
 stock_movements stock_transfers stock_writeoff_postings store_daily_closes transaction_deletions deleted_records
 borrowing_gl_test_allowlist expense_gl_test_allowlist service_gl_policy_test_allowlist
 purchase_payment_gl_test_allowlist sales_collection_gl_test_allowlist accounts""".split()
+# The books only: vouchers, ledgers, postings, books reviews and settings. Removing these keeps every sale, purchase,
+# payment, stock movement, money account and contact. Every ``test_*`` table (the books pilots) is removed as well.
+BOOKS_TABLES = """gl_lines gl_vouchers cash_gl_mappings borrowing_gl_activation borrowing_gl_balances borrowing_gl_mappings
+borrowing_gl_reviews expense_gl_category_approvals expense_gl_category_reviews expense_gl_draft_reviews expense_gl_postings
+inventory_transfer_reviews inventory_valuation_events inventory_valuation_requests inventory_adjustment_authorizations
+ledger_sale_defaults sales_gst_mapping_reviews product_sale_postings product_purchase_postings product_sale_authorizations
+product_purchase_authorizations sales_collection_gl_links purchase_payment_gl_links purchase_gl_policies sales_gl_policies
+stock_writeoff_postings store_daily_closes posting_requests purchase_service_retry_links accounting_period_locks
+borrowing_gl_test_allowlist expense_gl_test_allowlist service_gl_policy_test_allowlist purchase_payment_gl_test_allowlist
+sales_collection_gl_test_allowlist gl_accounts""".split()
+# Business rows that keep an optional pointer to a books voucher.
+VOUCHER_LINKS = (("invoices", "sales_gl_voucher_id"), ("purchases", "purchase_gl_voucher_id"),
+                 ("account_transactions", "cash_gl_voucher_id"), ("product_sale_returns", "voucher_id"),
+                 ("product_sale_returns", "refund_voucher_id"), ("product_purchase_returns", "voucher_id"),
+                 ("product_purchase_returns", "refund_voucher_id"))
 TRANSACTION_DOCUMENTS = """select id from documents where company_id=:company and document_type in
     ('invoice','purchase_receipt','purchase_bill','receipt','quotation','credit_note','debit_note','expense_receipt')"""
 # Rows that hang off a company-scoped parent but carry no company_id of their own.
@@ -136,6 +151,26 @@ class WorkspaceReset:
         TenantAuth(self.db).seed_company_defaults(self.company_id)
         self._check_orphans()
         return {"workspace": workspace["tenant_slug"], "mode": mode, "removed": self.removed}
+
+    def remove_books(self) -> dict:
+        """Take the books away but keep the business: sales, purchases, payments, stock, money accounts, contacts,
+        catalog and setup all stay. The books flags are cleared so the owner can open the books again from today."""
+        workspace = self._begin()
+        tables = self._tables()
+        for table, column in VOUCHER_LINKS:
+            if table in tables:
+                self.db.execute(text(f'update public."{table}" set "{column}"=null where company_id=:company and "{column}" is not null'),
+                                {"company": self.company_id})
+        for table in [name for name in BOOKS_TABLES if name in tables] + sorted(t for t in tables if t.startswith("test_")):
+            self._run(table, f'delete from public."{table}" where company_id=:company', table)
+        self.db.execute(text("""update companies set cash_gl_active=false,borrowing_gl_active=false,books_self_serve_at=null,
+            books_started_at=null,books_start_date=null where id=:company"""), {"company": self.company_id})
+        self.db.execute(text("set local session_replication_role=origin"))
+        self._check_orphans()
+        from app.services import books_access
+
+        books_access.forget(self.db, self.company_id)
+        return {"workspace": workspace["tenant_slug"], "mode": "remove_books", "removed": self.removed}
 
     def delete_workspace(self) -> dict:
         """Delete every database row of a disabled workspace. Call ``purge_files`` after committing to remove its

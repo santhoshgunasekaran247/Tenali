@@ -3,7 +3,10 @@ Operations Portal and the Platform console.
 
 * Queries are chats raised by workspace owners/admins (or started by a platform announcement). The Tenali team replies;
   either side can close a query, after which nobody can post and the workspace raises a new query instead.
-* Tickets are raised only by the platform team, about one workspace. Its owners/admins can read and comment on them.
+* Tickets are raised by the platform team about one workspace; its owners/admins can read and comment on them.
+* Request tickets are the one exception: a workspace owner/admin asks the Tenali team to switch on the books or AI,
+  remove the books, or start from scratch. One request of each kind can be open at a time; the platform resolves it
+  when it allows the feature or when a second platform admin approves the reset.
 
 Visibility rules:
 * Tenants only ever see rows with their own ``company_id``; query and ticket threads are per workspace.
@@ -21,7 +24,7 @@ PLATFORM_ROLES = ("owner", "admin", "support")
 PERMISSION_CATALOG = {
     "workspaces": {"label": "Client administration", "functions": {
         "view": "See client workspaces", "manage": "Enable, disable and change workspace controls",
-        "request_reset": "Request start from scratch or deletion", "approve_reset": "Approve another admin's request"}},
+        "request_reset": "Request removing books, start from scratch or deletion", "approve_reset": "Approve another admin's request"}},
     "ai": {"label": "Tenali AI", "functions": {"view": "See AI settings and usage", "manage": "Change AI settings and limits"}},
     "authentication": {"label": "Authentication", "functions": {"view": "See sign-in settings", "manage": "Change sign-in settings"}},
     "policies": {"label": "Public policies", "functions": {"view": "See policies", "manage": "Edit and publish policies"}},
@@ -281,7 +284,7 @@ def close_query(db: Session, query_id, *, name: str, company_id=None, user_id=No
 # ---------------------------------------------------------------------------------------------------------- tickets
 
 TICKET_COLUMNS = """t.id,t.ticket_number,t.company_id,c.company_name,c.tenant_slug,t.subject,t.status,t.assigned_group,
-    t.created_by_name,t.created_at,t.updated_at,
+    t.origin,t.request_kind,t.created_by_name,t.created_at,t.updated_at,
     (select count(*) from support_ticket_comments m where m.ticket_id=t.id) as comment_count"""
 
 
@@ -387,6 +390,90 @@ def platform_update_ticket(db: Session, identity: dict, ticket_id, body: str | N
                admin_id=str(identity["id"]), name="Tenali team")
     db.commit()
     return get_ticket(db, ticket_id)
+
+
+# Tenant request -> (ticket subject, what the workspace is asking for, what happens next).
+REQUEST_KINDS = {
+    "enable_books": ("Please switch on the books (accounting)",
+                     "We would like to keep proper books: profit and loss, balance sheet, GST and day-end closing.",
+                     "The Tenali team makes the books available; then an owner or admin opens them in First-day setup."),
+    "enable_ai": ("Please switch on Tenali AI",
+                  "We would like to use Tenali AI to ask questions, read bills and prepare entries for us to approve.",
+                  "The Tenali team makes Tenali AI available; then an owner or admin switches it on in Company Setup."),
+    "remove_books": ("Please remove our books (keep sales and purchases)",
+                     "Stop the books for this workspace. Keep every sale, purchase, payment, stock and customer.",
+                     "Two Tenali admins approve it. The books history is removed; the books can be opened again from today."),
+    "start_from_scratch": ("Please start our workspace from scratch (full)",
+                           "Remove every sale, purchase, payment, stock, money account and the books. Keep the catalog, "
+                           "stores, team and website.",
+                           "Two Tenali admins approve it. Stock becomes 0 and the books are opened again from First-day setup."),
+    "accounting_only": ("Please clear our accounting (keep setup)",
+                        "Remove every sale, purchase, payment, stock movement and the books. Keep the catalog, money "
+                        "accounts, customers, suppliers and every setting.",
+                        "Two Tenali admins approve it. Stock becomes 0 and the books are opened again from First-day setup."),
+}
+REQUEST_APPROVALS = {"remove_books": ("remove_books", None), "start_from_scratch": ("start_from_scratch", "full"),
+                     "accounting_only": ("start_from_scratch", "accounting_only")}
+
+
+def tenant_request(db: Session, identity: dict, kind: str, note: str = "") -> dict:
+    """A workspace owner/admin asks the Tenali team for a change; the request is a ticket assigned to the admin group."""
+    from sqlalchemy.exc import IntegrityError
+
+    subject, asking, next_step = REQUEST_KINDS[kind]
+    name = _tenant_name(identity)
+    company = str(identity["company_id"])
+    try:
+        row = db.execute(text("""insert into support_tickets(company_id,origin,request_kind,subject,assigned_group,
+            created_by_user_id,created_by_name) values(:company,'tenant_request',:kind,:subject,'admin',:user,:name)
+            returning id,ticket_number,company_id"""), {"company": company, "kind": kind, "subject": subject,
+            "user": str(identity["user_id"]), "name": name[:150]}).mappings().one()
+    except IntegrityError:
+        db.rollback()
+        open_ticket = open_requests(db, company).get(kind)
+        raise HTTPException(409, f"This request is already with the Tenali team"
+                                 + (f" as T-{open_ticket['ticket_number']}" if open_ticket else "")) from None
+    ticket = dict(row)
+    details = asking + (f"\n\nNote from {name}: {note.strip()}" if note.strip() else "") + f"\n\nWhat happens next: {next_step}"
+    _comment(db, ticket, "tenant", details, name, user_id=str(identity["user_id"]))
+    company_name = db.execute(text("select company_name from companies where id=:id"), {"id": company}).scalar_one()
+    notify(db, audience="platform", company_id=company, kind="ticket", ticket_id=str(ticket["id"]),
+           title=f"{company_name} asks: {subject} ({ticket_label(ticket)})", body=details, user_id=str(identity["user_id"]), name=name)
+    notify(db, audience="tenant_admins", company_id=company, kind="ticket", ticket_id=str(ticket["id"]),
+           title=f"{name} sent a request to the Tenali team: {subject} ({ticket_label(ticket)})", body=next_step,
+           user_id=str(identity["user_id"]), name=name)
+    db.commit()
+    return get_ticket(db, ticket["id"], company)
+
+
+def open_requests(db: Session, company_id) -> dict:
+    """The workspace's open request tickets, keyed by kind."""
+    rows = db.execute(text("""select id,ticket_number,request_kind,status,created_at,created_by_name from support_tickets
+        where company_id=:company and origin='tenant_request' and status in ('open','in_progress')"""),
+        {"company": str(company_id)}).mappings()
+    return {row["request_kind"]: dict(row) for row in rows}
+
+
+def request_ticket(db: Session, ticket_id, company_id) -> dict:
+    ticket = get_ticket(db, ticket_id, company_id)
+    if ticket["origin"] != "tenant_request":
+        raise HTTPException(422, f"{ticket_label(ticket)} is not a workspace request")
+    return ticket
+
+
+def update_request(db: Session, ticket: dict, body: str, status: str | None, admin_id=None, name: str = "Tenali team") -> None:
+    """Comment on a request ticket from the platform side, optionally change its status, and tell the workspace."""
+    _comment(db, ticket, "platform", body, name, admin_id=admin_id)
+    if status and status != ticket["status"]:
+        _set_status(db, ticket, status, name)
+    notify(db, audience="tenant_admins", company_id=str(ticket["company_id"]), kind="ticket", ticket_id=str(ticket["id"]),
+           title=f"Update on {ticket_label(ticket)}: {ticket['subject']}", body=body, admin_id=admin_id, name="Tenali team")
+
+
+def resolve_requests(db: Session, company_id, kind: str, body: str, admin_id=None) -> None:
+    for item in open_requests(db, company_id).values():
+        if item["request_kind"] == kind:
+            update_request(db, get_ticket(db, item["id"]), body, "resolved", admin_id=admin_id)
 
 
 def broadcast(db: Session, identity: dict, company_ids: list | None, title: str, body: str) -> dict:

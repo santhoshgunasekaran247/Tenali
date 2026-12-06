@@ -8,7 +8,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import text
 
-FeatureKey = Literal["ai", "storefront"]
+FeatureKey = Literal["ai", "storefront", "books"]
+FEATURE_LABELS = {"ai": "Tenali AI", "storefront": "Online store", "books": "Books (accounting)"}
 
 
 class AIConfig(BaseModel):
@@ -94,11 +95,15 @@ class FeatureStatus(BaseModel):
     effective_enabled: bool
     reason: str | None
     version: int
+    # Books only: once a workspace has opened or started its books they cannot be switched off here; the books are
+    # removed instead through a two-admin "Remove books" approval.
+    in_use: bool = False
 
 
 class CompanyFeatures(BaseModel):
     ai: FeatureStatus
     storefront: FeatureStatus
+    books: FeatureStatus | None = None
     ai_settings_version: int
     support_url: str
     document_inputs_enabled: bool = False
@@ -120,9 +125,17 @@ def platform_settings(db) -> dict:
                 and config.input_cost_per_million > 0 and config.output_cost_per_million > 0}
 
 
+def books_available() -> bool:
+    """The server offers self-serve books at all (deployment flags); per workspace the platform can still say no."""
+    from app.services import cash_gl
+    from app.services.books_setup import self_serve_enabled
+
+    return self_serve_enabled() and cash_gl.available()
+
+
 def company_features(db, company_id) -> dict:
-    company = db.execute(text("select is_active,storefront_enabled from companies where id=:id"),
-                         {"id": str(company_id)}).mappings().first()
+    company = db.execute(text("""select is_active,storefront_enabled,cash_gl_active,books_started_at,books_self_serve_at
+        from companies where id=:id"""), {"id": str(company_id)}).mappings().first()
     if not company:
         raise HTTPException(404, "Workspace not found")
     rows = db.execute(text("select feature_key,platform_allowed,version from tenant_feature_controls where company_id=:id"),
@@ -130,12 +143,15 @@ def company_features(db, company_id) -> dict:
     controls = {row["feature_key"]: row for row in rows}
     preference = db.execute(text("select tenant_enabled,version from ai_tenant_settings where company_id=:id"),
                             {"id": str(company_id)}).mappings().first()
-    if set(controls) != {"ai", "storefront"} or not preference:
+    controls.setdefault("books", {"platform_allowed": True, "version": 1})
+    if set(controls) != {"ai", "storefront", "books"} or not preference:
         raise HTTPException(503, "Workspace feature settings are missing. Contact the platform administrator.")
     config = platform_settings(db)
     result = {}
+    books_on = bool(company.get("cash_gl_active"))
+    books_in_use = books_on or company.get("books_started_at") is not None or company.get("books_self_serve_at") is not None
     for key, control in controls.items():
-        enabled = preference["tenant_enabled"] if key == "ai" else company["storefront_enabled"]
+        enabled = {"ai": preference["tenant_enabled"], "books": books_on}.get(key, company["storefront_enabled"])
         reason = None
         if not company["is_active"]:
             reason = "workspace_disabled"
@@ -143,6 +159,8 @@ def company_features(db, company_id) -> dict:
             reason = "platform_disabled"
         elif key == "ai" and not config["global_enabled"]:
             reason = "platform_ai_disabled"
+        elif key == "books" and not books_available():
+            reason = "books_not_available"
         elif not enabled:
             reason = "tenant_disabled"
         elif key == "ai" and not config["runtime_ready"]:
@@ -152,7 +170,8 @@ def company_features(db, company_id) -> dict:
         elif key == "ai" and not config["model_ready"]:
             reason = "model_not_configured"
         result[key] = {"platform_allowed": control["platform_allowed"], "tenant_enabled": enabled,
-                       "effective_enabled": reason is None, "reason": reason, "version": control["version"]}
+                       "effective_enabled": reason is None, "reason": reason, "version": control["version"],
+                       "in_use": books_in_use if key == "books" else False}
     return {**result, "ai_settings_version": preference["version"], "support_url": config["support_url"],
             "document_inputs_enabled": config["document_inputs_enabled"]
                 and config["document_model"] in {value.strip() for value in os.getenv("OPENAI_ALLOWED_MODELS", "").split(",")}
@@ -227,6 +246,9 @@ def save_tenant_limits(db, company_id, payload: TenantLimitUpdate, admin_id):
 
 def save_feature(db, company_id, payload: FeatureUpdate, admin_id):
     lock_policy(db)
+    if payload.feature_key == "books" and not payload.platform_allowed and company_features(db, company_id)["books"]["in_use"]:
+        raise HTTPException(409, "This workspace already uses the books, so they cannot be switched off here. "
+                                 "Use Remove books (two platform admins approve it) to take the books away and keep sales and purchases.")
     updated = db.execute(text("""update tenant_feature_controls set platform_allowed=:allowed,version=version+1,
         updated_at=now(),updated_by=:admin where company_id=:company and feature_key=:feature
         and version=:version returning id"""),
@@ -235,6 +257,21 @@ def save_feature(db, company_id, payload: FeatureUpdate, admin_id):
     if not updated:
         raise HTTPException(409, "Feature settings changed or workspace is missing. Reload before saving.")
     audit_platform(db, admin_id, f"{payload.feature_key.upper()}_PLATFORM_{'ENABLED' if payload.platform_allowed else 'DISABLED'}", company_id)
+    from app.services import platform_support
+
+    label = FEATURE_LABELS[payload.feature_key]
+    if payload.platform_allowed:
+        next_step = {"ai": "An owner or admin can now switch AI on in Company Setup → Tenali AI.",
+                     "books": "An owner or admin can now open the books in Company Setup → First-day setup.",
+                     "storefront": "An owner or admin can switch the online store on in Company Setup."}[payload.feature_key]
+        title, body = f"The Tenali team made {label} available for your workspace", next_step
+    else:
+        title, body = f"The Tenali team switched {label} off for your workspace", "Raise a request from Company Setup if you need it back."
+    platform_support.notify(db, audience="tenant_admins", company_id=str(company_id), kind="message", title=title, body=body,
+                            admin_id=str(admin_id), name="Tenali team")
+    if payload.platform_allowed and payload.feature_key in {"ai", "books"}:
+        platform_support.resolve_requests(db, company_id, f"enable_{payload.feature_key}",
+                                          f"{label} is now available for this workspace. {next_step}", admin_id=str(admin_id))
     db.commit()
     return company_features(db, company_id)
 
@@ -244,7 +281,7 @@ def save_tenant_ai(db, company_id, payload: TenantAIUpdate):
     status = company_features(db, company_id)
     if payload.tenant_enabled and not status["ai"]["tenant_enabled"]:
         if not status["ai"]["platform_allowed"] or status["ai"]["reason"] == "platform_ai_disabled":
-            raise HTTPException(403, "AI is disabled by Tenali Platform. Contact the platform administrator.")
+            raise HTTPException(403, "Tenali AI is not available for this workspace yet. Use Request AI to ask the Tenali team.")
     updated = db.execute(text("""update ai_tenant_settings set tenant_enabled=:enabled,version=version+1,updated_at=now()
         where company_id=:company and version=:version returning id"""),
         {"enabled": payload.tenant_enabled, "company": str(company_id), "version": payload.expected_version}).first()

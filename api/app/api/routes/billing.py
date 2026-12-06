@@ -15,7 +15,7 @@ from app.schemas.billing import (
     QuotationCreate, QuotationOut, QuotationListResponse,
 )
 from app.services.billing_service import BillingService
-from app.services import books_setup, product_sale_ledger
+from app.services import product_sale_ledger
 from app.services.quotation_service import QuotationService
 from app.services.document_cancellation import Cancellation,cancel_document
 from app.schemas.parties import PartyCreate, PartyOut
@@ -98,7 +98,6 @@ def create_invoice(
     if company and product_sale_ledger.ledger_sales_required(db, company):
         raise HTTPException(409, "This workspace keeps every sale in the books. Post the invoice from the Billing "
                                  "screen (ledger sale) so the sale and GST are recorded.")
-    books_setup.assert_books_open(db, company, "sale")
     return service.create_invoice(company_id=company_id, payload=payload)
 
 

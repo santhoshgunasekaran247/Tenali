@@ -10,6 +10,7 @@ from app.ai.capabilities import platform_capabilities, save_capability, save_ten
 from app.ai.schemas import CapabilityKey, CapabilityUpdate, TenantCapabilityUpdate
 from app.ai.actions import ActionKey, ActionPolicyUpdate, TenantActionUpdate
 from app.ai.drafts import action_policies, save_action_policy, save_tenant_action
+from app.services.platform_support import _tenant_name as tenant_name, notify
 from app.services.feature_controls import (
     FeatureUpdate, PlatformAIUpdate, TenantAIUpdate, TenantLimitUpdate,
     company_features, platform_settings, save_feature, save_platform_settings,
@@ -97,7 +98,20 @@ def tenant_settings(request: Request, db=Depends(get_db)):
 
 
 @tenant_router.patch("/settings")
-def update_tenant_settings(payload: TenantAIUpdate, request: Request, db=Depends(get_db)):
-    if request.state.tenant["role"] not in {"owner", "admin"}:
+def update_tenant_settings(payload: TenantAIUpdate, request: Request, db=Depends(get_db), notices=Depends(identity_db)):
+    tenant = request.state.tenant
+    if tenant["role"] not in {"owner", "admin"}:
         raise HTTPException(403, "Administrator access is required")
-    return save_tenant_ai(db, request.state.tenant["company_id"], payload)
+    before = company_features(db, tenant["company_id"])["ai"]["tenant_enabled"]
+    result = save_tenant_ai(db, tenant["company_id"], payload)
+    if result["ai"]["tenant_enabled"] != before:
+        # Tenant sessions cannot write notifications; the identity session records who changed what.
+        name = tenant_name(tenant)
+        on = result["ai"]["tenant_enabled"]
+        for audience in ("tenant_admins", "platform"):
+            notify(notices, audience=audience, company_id=str(tenant["company_id"]), kind="message",
+                   title=f"{name} switched Tenali AI {'on' if on else 'off'}",
+                   body="Staff can now use Tenali AI." if on else "Tenali AI is off for everyone in the workspace.",
+                   user_id=str(tenant["user_id"]), name=name)
+        notices.commit()
+    return result

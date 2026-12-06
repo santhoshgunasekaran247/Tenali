@@ -15,6 +15,7 @@ from app.services.tenant_context import host_company, platform_host, SESSION_COO
 from app.services.tenant_security import Login, token_digest
 from app.services.workspace_reset import WorkspaceReset
 from app.services.federation_settings import FederationSettings, settings_for, save_settings
+from app.services import platform_support as support
 from app.services.platform_support import check_legacy_path, notify, permissions_for, require
 
 router = APIRouter()
@@ -127,15 +128,24 @@ class WorkspaceConfirm(BaseModel):
     keep_parties: bool = False
     mode: Literal["full", "accounting_only"] = "full"
     reason: str = Field("", max_length=1000)
+    # The workspace request ticket this approval answers; it is updated when the request is approved or rejected.
+    ticket_id: UUID | None = None
 
 
 class ApprovalDecision(BaseModel):
     confirm_slug: str = Field("", max_length=80)
 
 
-ACTION_LABELS = {"start_from_scratch": "Start from scratch", "delete_workspace": "Delete workspace"}
+ACTION_LABELS = {"start_from_scratch": "Start from scratch", "delete_workspace": "Delete workspace",
+                 "remove_books": "Remove books (keep sales and purchases)"}
+DONE_FOR_WORKSPACE = {
+    "remove_books": "Your books have been removed. Sales, purchases, payments, stock and customers are unchanged. "
+                    "You can open the books again from today in Company Setup → First-day setup.",
+    "start_from_scratch": "Your workspace was started from scratch. Stock is now 0. Open the books again in "
+                          "Company Setup → First-day setup before you start trading.",
+}
 APPROVAL_COLUMNS = """a.id,a.company_id,a.workspace_slug,a.workspace_name,a.action,a.options,a.reason,a.status,a.result,a.error,
-    a.created_at,a.decided_at,a.requested_by,r.display_name as requested_by_name,d.display_name as decided_by_name"""
+    a.ticket_id,(select t.ticket_number from support_tickets t where t.id=a.ticket_id) as ticket_number,a.created_at,a.decided_at,a.requested_by,r.display_name as requested_by_name,d.display_name as decided_by_name"""
 
 
 def _workspace(db, company_id: UUID, payload: WorkspaceConfirm) -> dict:
@@ -164,11 +174,20 @@ def _request_approval(db, identity: dict, company_id: UUID, action: str, payload
     if action == "delete_workspace" and workspace["is_active"]:
         raise HTTPException(422, "Disable the workspace before requesting deletion")
     options = {"mode": payload.mode, "keep_parties": payload.keep_parties} if action == "start_from_scratch" else {}
+    ticket = None
+    if payload.ticket_id:
+        ticket = support.request_ticket(db, payload.ticket_id, company_id)
+        expected = support.REQUEST_APPROVALS.get(ticket["request_kind"])
+        if not expected or expected[0] != action or (expected[1] and expected[1] != payload.mode):
+            raise HTTPException(422, f"{support.ticket_label(ticket)} asks for something else: {ticket['subject']}")
+        if ticket["status"] not in {"open", "in_progress"}:
+            raise HTTPException(409, f"{support.ticket_label(ticket)} is already {ticket['status']}")
     try:
-        approval_id = db.execute(text("""insert into platform_approvals(company_id,workspace_slug,workspace_name,action,options,reason,requested_by)
-            values(:company,:slug,:name,:action,cast(:options as jsonb),:reason,:admin) returning id"""),
+        approval_id = db.execute(text("""insert into platform_approvals(company_id,workspace_slug,workspace_name,action,options,reason,
+            requested_by,ticket_id) values(:company,:slug,:name,:action,cast(:options as jsonb),:reason,:admin,:ticket) returning id"""),
             {"company": company_id, "slug": workspace["tenant_slug"], "name": workspace["company_name"], "action": action,
-             "options": json.dumps(options), "reason": payload.reason.strip(), "admin": identity["id"]}).scalar_one()
+             "options": json.dumps(options), "reason": payload.reason.strip(), "admin": identity["id"],
+             "ticket": str(ticket["id"]) if ticket else None}).scalar_one()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, f"A {ACTION_LABELS[action].lower()} request for this workspace is already waiting for approval") from None
@@ -179,6 +198,9 @@ def _request_approval(db, identity: dict, company_id: UUID, action: str, payload
            title=f"Approval needed: {ACTION_LABELS[action]}{scope} for {workspace['company_name']}",
            body=f"{identity['display_name']} asked for this. Another platform admin must approve it in Approvals."
            + (f" Reason: {payload.reason.strip()}" if payload.reason.strip() else ""))
+    if ticket:
+        support.update_request(db, ticket, f"{identity['display_name']} has sent this for approval. A second Tenali admin "
+                               "must approve it before anything changes.", "in_progress", admin_id=str(identity["id"]))
     db.commit()
     return _approval(db, approval_id)
 
@@ -189,6 +211,13 @@ def workspace_start_from_scratch(company_id: UUID, payload: WorkspaceConfirm, id
     """Request emptying a workspace. Full: remove transactions, money accounts, contacts and the books. Accounting only:
     remove transactions, stock and the books but keep accounts, contacts and all setup. The catalog is always kept."""
     return _request_approval(db, identity, company_id, "start_from_scratch", payload)
+
+
+@router.post("/workspaces/{company_id}/remove-books")
+def workspace_remove_books(company_id: UUID, payload: WorkspaceConfirm, identity=Depends(admin_identity), db=Depends(identity_db)):
+    """Request removing only the books: every voucher, ledger and books setting goes; sales, purchases, payments,
+    stock, money accounts and contacts stay, and the workspace can open the books again from today."""
+    return _request_approval(db, identity, company_id, "remove_books", payload)
 
 
 @router.delete("/workspaces/{company_id}")
@@ -226,6 +255,8 @@ def approve(approval_id: UUID, payload: ApprovalDecision, identity=Depends(admin
         if approval["action"] == "start_from_scratch":
             result = reset.start_from_scratch(keep_parties=bool(approval["options"].get("keep_parties")),
                                               mode=approval["options"].get("mode", "full"))
+        elif approval["action"] == "remove_books":
+            result = reset.remove_books()
         else:
             result = reset.delete_workspace()
     except HTTPException as failure:
@@ -240,6 +271,15 @@ def approve(approval_id: UUID, payload: ApprovalDecision, identity=Depends(admin
     notify(db, audience="platform", kind="approval", admin_id=str(identity["id"]), name=identity["display_name"],
            title=f"Done: {ACTION_LABELS[approval['action']]} for {approval['workspace_name']}",
            body=f"Requested by {approval['requested_by_name']}, approved by {identity['display_name']}.")
+    if approval["action"] in DONE_FOR_WORKSPACE:
+        done = DONE_FOR_WORKSPACE[approval["action"]]
+        ticket = support.get_ticket(db, approval["ticket_id"]) if approval["ticket_id"] else None
+        if ticket:
+            support.update_request(db, ticket, f"Approved by {identity['display_name']} and done. {done}", "resolved",
+                                   admin_id=str(identity["id"]))
+        else:
+            notify(db, audience="tenant_admins", company_id=str(approval["company_id"]), kind="message", admin_id=str(identity["id"]),
+                   name="Tenali team", title=f"The Tenali team finished: {ACTION_LABELS[approval['action']]}", body=done)
     db.commit()
     if approval["action"] == "delete_workspace":
         result.update(reset.purge_files())
@@ -261,5 +301,10 @@ def reject(approval_id: UUID, identity=Depends(admin_identity), db=Depends(ident
         notify(db, audience="platform", kind="approval", admin_id=str(identity["id"]), name=identity["display_name"],
                title=f"Rejected: {ACTION_LABELS[approval['action']]} for {approval['workspace_name']}",
                body=f"{identity['display_name']} rejected the request from {approval['requested_by_name']}.")
+    if approval["ticket_id"]:
+        support.update_request(db, support.get_ticket(db, approval["ticket_id"]),
+                               "The approval was " + ("withdrawn" if own else f"rejected by {identity['display_name']}")
+                               + ". Nothing was changed; the Tenali team will follow up on this request.", "open",
+                               admin_id=str(identity["id"]))
     db.commit()
     return _approval(db, approval_id)

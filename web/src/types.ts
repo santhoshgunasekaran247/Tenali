@@ -4,10 +4,13 @@ export type FeatureStatus = {
   effective_enabled: boolean;
   reason: string | null;
   version: number;
+  /** Books only: the workspace has opened or started its books, so the platform cannot switch them off. */
+  in_use?: boolean;
 };
 export type CompanyFeatures = {
   ai: FeatureStatus;
   storefront: FeatureStatus;
+  books?: FeatureStatus;
   ai_settings_version: number;
   support_url: string;
   document_inputs_enabled?: boolean;
@@ -688,6 +691,8 @@ export type BooksNextStep = "open" | "start_from_today" | "finish" | "done";
 
 export type BooksStatus = {
   available: boolean;
+  /** False when the Tenali team has not made the books available for this workspace. */
+  platform_allowed?: boolean;
   can_manage: boolean;
   books_on: boolean;
   loans_in_books: boolean;

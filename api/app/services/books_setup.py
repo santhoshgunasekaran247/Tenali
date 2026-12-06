@@ -79,6 +79,9 @@ def _identity(db) -> tuple[str, UUID]:
         company, actor = str(UUID(str(context.get("company_id")))), UUID(str(context.get("user_id")))
     except (ValueError, TypeError, AttributeError):
         raise HTTPException(403, "Workspace identity is required") from None
+    if not platform_allowed(db, company) and not _company(db, company)["cash_gl_active"]:
+        raise HTTPException(403, "The books are not available for this workspace yet. Use Request the books in "
+                                 "Company Setup → First-day setup to ask the Tenali team.")
     authorize_scoped_reviewer(db, UUID(company), actor)
     return company, actor
 
@@ -163,15 +166,11 @@ def _is_trading(db, company: str) -> bool:
     return bool(db.execute(text(TRADING_SQL), {"company": company}).scalar())
 
 
-def assert_books_open(db, company: str, action: str) -> None:
-    """A new company opens its books before its first sale or purchase; companies already trading carry on."""
-    if not company or not (self_serve_enabled() and cash_gl.available()):
-        return
-    row = _company(db, company)
-    if row["cash_gl_active"] or row["books_started_at"] is not None or _is_trading(db, company):
-        return
-    raise HTTPException(409, f"Open the books before the first {action}. Go to Company Setup → First-day setup, "
-                             "enter what the business already has, then press Open the books.")
+def platform_allowed(db, company: str) -> bool:
+    """The Tenali team can keep the books switched off for a workspace that has not started using them."""
+    allowed = db.execute(text("""select platform_allowed from tenant_feature_controls
+        where company_id=:company and feature_key='books'"""), {"company": company}).scalar()
+    return allowed is not False
 
 
 def prepare(db) -> dict:
@@ -251,6 +250,7 @@ def status(db) -> dict:
     history = _has_history(db, company)
     return {
         "available": self_serve_enabled() and cash_gl.available(),
+        "platform_allowed": platform_allowed(db, company),
         "can_manage": context.get("role") in {"owner", "admin"},
         "books_on": bool(row["cash_gl_active"]),
         "loans_in_books": bool(row["borrowing_gl_active"]),
@@ -303,11 +303,25 @@ def switch_on(db) -> dict:
 
 
 def _unit_costs(db, company: str) -> tuple[dict, dict]:
+    # The latest buying price per product, from simple purchases (purchase_items) and from goods purchases recorded
+    # while the books were on (purchases.line_items, cost before GST = taxable / quantity).
     rows = db.execute(text("""
-        select distinct on (i.product_id,i.variant_id) i.product_id,i.variant_id,i.buying_price
-        from purchase_items i join purchases p on p.id=i.purchase_id
-        where p.company_id=:company and coalesce(p.status,'')<>'CANCELLED' and i.buying_price>0
-        order by i.product_id,i.variant_id,p.created_at desc
+        select distinct on (product_id,variant_id) product_id,variant_id,price from (
+            select i.product_id,i.variant_id,i.buying_price as price,p.created_at
+            from purchase_items i join purchases p on p.id=i.purchase_id
+            where p.company_id=:company and coalesce(p.status,'')<>'CANCELLED' and i.buying_price>0
+            union all
+            select (l->>'product_id')::uuid,nullif(l->>'variant_id','')::uuid,
+                   round((l->>'taxable')::numeric/(l->>'quantity')::numeric,4),p.created_at
+            from purchases p
+            cross join lateral jsonb_array_elements(case when jsonb_typeof(p.line_items)='array'
+                then p.line_items else '[]'::jsonb end) l
+            where p.company_id=:company and coalesce(p.status,'')<>'CANCELLED'
+              and coalesce(l->>'product_id','') ~ '^[0-9a-fA-F-]{36}$'
+              and coalesce(l->>'variant_id','') ~ '^([0-9a-fA-F-]{36})?$'
+              and coalesce(l->>'quantity','') ~ '^[0-9]+([.][0-9]+)?$' and (l->>'quantity')::numeric>0
+              and coalesce(l->>'taxable','') ~ '^[0-9]+([.][0-9]+)?$' and (l->>'taxable')::numeric>0
+        ) prices order by product_id,variant_id,created_at desc
     """), {"company": company}).all()
     costs = {(str(product), str(variant) if variant else None): Decimal(price) for product, variant, price in rows}
     # A cost typed in with "stock in" is what the owner says the shelf stock is worth; it wins.

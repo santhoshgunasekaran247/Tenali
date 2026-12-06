@@ -68,6 +68,11 @@ class PlatformUserUpdate(Strict):
     is_active: bool | None = None
 
 
+class TenantRequest(Strict):
+    kind: Literal["enable_books", "enable_ai", "remove_books", "start_from_scratch", "accounting_only"]
+    note: str = Field("", max_length=2000)
+
+
 class RolePermissions(Strict):
     permissions: list[str] = Field(max_length=100)
 
@@ -315,3 +320,16 @@ def tenant_ticket(ticket_id: UUID, identity=Depends(administrator), db=Depends(i
 @tenant_router.post("/tickets/{ticket_id}/comments")
 def tenant_reply(ticket_id: UUID, payload: Post, identity=Depends(administrator), db=Depends(identity_db)):
     return support.tenant_comment(db, identity, ticket_id, payload.body)
+
+
+# ------------------------------------------------------------------------------------------------ tenant: requests
+
+@tenant_router.get("/requests")
+def tenant_requests(identity=Depends(administrator), db=Depends(identity_db)):
+    """Requests this workspace has open with the Tenali team, keyed by kind."""
+    return {"open": support.open_requests(db, identity["company_id"])}
+
+
+@tenant_router.post("/requests")
+def tenant_raise_request(payload: TenantRequest, identity=Depends(administrator), db=Depends(identity_db)):
+    return support.tenant_request(db, identity, payload.kind, payload.note)
