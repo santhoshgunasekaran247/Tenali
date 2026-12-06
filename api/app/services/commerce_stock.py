@@ -91,16 +91,28 @@ def resolve_product_lines(db, company_id: str, lines, vendor_id: str | None = No
         line.description = product["name"] + (f" - {variant['variant_name']}" if variant else "")
 
 
-def purchase_line_totals(payload):
+def supplier_has_gstin(db, company_id: str, vendor_id) -> bool:
+    gstin = db.execute(text("select coalesce(gst_number,'') from parties where company_id=:company and id=:id"),
+                       {"company": company_id, "id": str(vendor_id)}).scalar_one_or_none() or ""
+    return bool(gstin.strip())
+
+
+def purchase_line_totals(payload, supplier_gstin: bool = True):
+    """Work out each purchase line. A supplier without a GSTIN cannot pass on GST credit, so any GST on the line
+    is part of what the goods cost: the whole line total becomes the purchase value and no GST is recorded."""
     from app.services.financial_amounts import line_amounts
     subtotal, gst_total = Decimal("0"), Decimal("0")
     items = []
     for line in payload.lines:
         inclusive = bool(line.price_includes_gst)
         taxable, gst = line_amounts(line.quantity, line.rate, line.gst_rate, inclusive)
+        extra = {}
+        if not supplier_gstin and gst:
+            extra = {"gst_rate": "0", "gst_in_cost": str(gst), "gst_rate_charged": str(line.gst_rate)}
+            taxable, gst = taxable + gst, Decimal("0")
         items.append({**line.model_dump(mode="json", exclude={"new_product"}),
                       "price_includes_gst": inclusive, "taxable": str(taxable),
-                      "gst_amount": str(gst), "total": str(taxable + gst)})
+                      "gst_amount": str(gst), "total": str(taxable + gst), **extra})
         subtotal += taxable
         gst_total += gst
     payload.subtotal, payload.gst_total, payload.total = subtotal, gst_total, subtotal + gst_total

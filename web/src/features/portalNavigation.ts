@@ -25,7 +25,7 @@ export const portalEntries: PortalEntry[] = [
   { label: "Card & Online Payment Settlements", path: "/portal/accounting/card-settlements", key: "card_settlements", module: "accounts", group: "Accounting", section: "Record entries" },
   { label: "Borrowing & Lending", path: "/portal/settlements", key: "borrowing", module: "settlements", group: "Accounting", section: "Record entries" },
   { label: "Refunds", path: "/portal/settlements/refunds", key: "refunds", module: "settlements", group: "Accounting", section: "Record entries" },
-  { label: "Sales Returns", path: "/portal/accounting/returns", key: "sales_returns", module: "accounts", group: "Accounting", ledger: true, section: "Record entries" },
+  { label: "Sales Returns", path: "/portal/accounting/returns", key: "sales_returns", module: "accounts", group: "Accounting", section: "Record entries" },
   { label: "Purchase Returns", path: "/portal/accounting/purchase-returns", key: "purchase_returns", module: "accounts", group: "Accounting", ledger: true, section: "Record entries" },
   { label: "Stock Write-offs", path: "/portal/accounting/stock-writeoffs", key: "stock_writeoffs", module: "accounts", group: "Accounting", ledger: true, section: "Record entries" },
   { label: "Store Daily Close", path: "/portal/accounting/store-close", key: "store_close", module: "accounts", group: "Accounting", ledger: true, section: "Record entries" },

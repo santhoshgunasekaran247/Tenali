@@ -57,7 +57,7 @@ export function OperationsDashboard() {
   const periodName = period === "day" ? "on this day" : period === "month" ? "this month" : "in these dates";
   const waitingOrders = data?.orders ? data.orders.to_confirm + data.orders.to_ship + data.orders.to_deliver + data.orders.needs_review : 0;
   const glance = data ? [
-    data.sales ? { label: "Sales", value: money(data.sales.total), hint: `${quantity(data.sales.invoices)} invoices ${periodName}`, to: "/portal/billing", icon: IndianRupee, tone: "primary" } : null,
+    data.sales ? { label: "Sales", value: money(data.sales.total), hint: `${quantity(data.sales.invoices)} invoices ${periodName}${Number(data.sales.returns_total || 0) > 0 ? `, after ${money(Number(data.sales.returns_total || 0))} returns` : ""}`, to: "/portal/billing", icon: IndianRupee, tone: "primary" } : null,
     data.cash_flow ? { label: "Net money in", value: money(data.cash_flow.net), hint: "Money in minus money out, not profit", to: "/portal/accounts", icon: Wallet, tone: data.cash_flow.net < 0 ? "red" : "green" } : null,
     data.receivables?.outstanding !== undefined && data.receivables ? { label: "Customers owe you", value: money(data.receivables.outstanding ?? 0), hint: `${quantity(data.receivables.open)} unpaid bills, all dates`, to: `/portal/receivables?status=OPEN${receivablesStoreFilter}`, icon: Users, tone: "amber" } : null,
     data.purchases ? { label: "Purchases", value: money(data.purchases.total), hint: `${quantity(data.purchases.bills)} bills ${periodName}`, to: "/portal/purchases", icon: ShoppingCart, tone: "primary" } : null,
@@ -128,7 +128,7 @@ export function OperationsDashboard() {
         <h3>{period === "day" ? "Daily" : period === "month" ? "Monthly" : "Date range"} financial overview</h3>
         <p className="dashboard-caption">Selected period: {data.from_date} to {data.to_date}, inclusive.</p>
         <div className="dashboard-totals">
-          {data.sales ? <Link to="/portal/billing"><span>Sales invoiced</span><strong>{money(data.sales.total)}</strong><small>{data.sales.invoices} invoices</small></Link> : null}
+          {data.sales ? <Link to="/portal/billing"><span>Sales invoiced</span><strong>{money(data.sales.total)}</strong><small>{data.sales.invoices} invoices{Number(data.sales.returns_total || 0) > 0 ? `, less ${money(Number(data.sales.returns_total || 0))} returned` : ""}</small></Link> : null}
           {data.purchases ? <Link to="/portal/purchases"><span>Purchase bills</span><strong>{money(data.purchases.total)}</strong><small>{data.purchases.bills} bills</small></Link> : null}
           {data.cash_flow ? <div className="dashboard-total"><span>Money in minus money out (not profit)</span><strong>{money(data.cash_flow.net)}</strong><small>Money in {money(data.cash_flow.inflow)} minus money out {money(data.cash_flow.outflow)}</small></div> : null}
           {data.outflow ? <Link to="/portal/accounts"><span>Money paid out</span><strong>{money(data.outflow.total)}</strong><small>{data.outflow.entries} payments · workspace-wide</small></Link> : null}

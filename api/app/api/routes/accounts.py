@@ -186,6 +186,12 @@ def list_business_payments(company_id: str | None = None, limit: int = 100,
                                                  page_size=page_size, cursor=cursor, from_date=from_date, to_date=to_date)
 
 
+@router.get("/business-payments/summary")
+def business_spending_summary(company_id: str | None = None, from_date: str | None = None, to_date: str | None = None,
+                              db: Session = Depends(get_db)):
+    return AccountsService(db).spending_summary(company_id, from_date, to_date)
+
+
 @router.get("/card-settlements")
 def card_settlements_pending(company_id: str | None = None, as_of: date | None = None, db: Session = Depends(get_db)):
     return card_settlements.pending(db, AccountsService(db)._resolve_company_id(company_id), as_of)

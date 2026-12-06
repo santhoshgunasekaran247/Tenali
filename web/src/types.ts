@@ -111,7 +111,7 @@ export type OperationsDashboard = {
     channels: { channel: string; total: number; awaiting_payment: number; confirmed: number; to_ship: number; dispatched: number; completed: number; closed: number; needs_review: number; ready_for_pickup: number }[];
   } | null;
   purchases: { bills: number; total: number; pending_receipts: number; quantity_to_receive: number } | null;
-  sales: { invoices: number; total: number; top_items: { product_id: string; name: string; image_url: string | null; uom: string; quantity: number }[] } | null;
+  sales: { invoices: number; total: number; gross_total?: number; returns?: number; returns_total?: number; top_items: { product_id: string; name: string; image_url: string | null; uom: string; quantity: number }[] } | null;
   outflow: { entries: number; total: number } | null;
   cash_flow: { inflow: number; outflow: number; net: number } | null;
   receivables: { open: number; outstanding?: number; bad_debt: number; reminders_due: number } | null;
@@ -504,6 +504,25 @@ export type AccountTransaction = {
 export type AccountTransactionListResponse = {
   items: AccountTransaction[];
   next_cursor?: string | null;
+};
+
+export type SpendingSummary = {
+  items: Array<{ kind: "expenses" | "supplier_payments" | "card_fees" | "interest_paid" | "interest_received";
+    label: string; entries: number; total: number }>;
+  total_spent: number;
+  from_date: string;
+  to_date: string;
+};
+
+export type SimpleReturnableSale = {
+  id: string; invoice_number: string; invoice_date: string; customer_name: string; store_name: string | null;
+  total: string; fully_collected: boolean;
+  lines: Array<{ line: number; name: string; quantity: string; returned: string; returnable: string; total: string }>;
+};
+
+export type SimpleSaleReturn = {
+  id: string; return_date: string; invoice_id: string; invoice_number: string; customer_name: string; total: string;
+  refund_account_name: string | null; reason: string;
 };
 
 export type AccountTallyRow = {

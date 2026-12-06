@@ -7,7 +7,7 @@
   "captions": "/tutorials/tenali-overview.vtt",
   "chaptersTrack": "/tutorials/tenali-overview-chapters.vtt",
   "pdf": null,
-  "duration": 310.0,
+  "duration": 300.0,
   "chapters": [
     {
       "title": "Welcome to Tenali",
@@ -157,7 +157,7 @@
     },
     {
       "title": "Money and accounts",
-      "summary": "Cash and bank, collections, the accounting dashboard and daily close.",
+      "summary": "Cash and bank, collections, returns, and simple accounting or full books.",
       "start": 145.0,
       "steps": [
         {
@@ -165,12 +165,12 @@
           "title": "Cash, bank and UPI",
           "screen": "/portal/accounts",
           "menu": "Accounting > Cash & Bank",
-          "narration": "Cash and Bank shows every rupee coming in and going out of your cash drawer, bank account and UPI. Expenses such as rent or tea for staff are recorded in a couple of taps.",
+          "narration": "Cash and Bank shows every rupee in your cash drawer, bank, UPI and card machine. Expenses take a couple of taps, and a monthly summary shows what you spent, including card fees and loan interest.",
           "explain": [
             "Each account shows its running balance, so you always know how much money you have."
           ],
           "start": 145.0,
-          "end": 160.0
+          "end": 162.0
         },
         {
           "id": "collections",
@@ -181,63 +181,51 @@
           "explain": [
             "Part payments are fine. Tenali keeps the remaining balance until it is fully paid."
           ],
-          "start": 160.0,
-          "end": 172.0
-        },
-        {
-          "id": "accounting-dashboard",
-          "title": "Your accounts at a glance",
-          "screen": "/portal/accounting",
-          "menu": "Accounting > Accounting Dashboard",
-          "narration": "The Accounting Dashboard explains your books in plain words: money available, what customers owe you, what you owe suppliers, and your profit or loss this year.",
-          "explain": [
-            "Anything that needs attention, such as GST due or suppliers to pay, is listed with a link to fix it."
-          ],
-          "start": 172.0,
-          "end": 186.0
-        },
-        {
-          "id": "store-close",
-          "title": "Close the day",
-          "screen": "/portal/accounting/store-close",
-          "menu": "Accounting > Store Daily Close",
-          "narration": "At the end of each day, open Store Daily Close. Count the cash in the drawer, and the day's sales are posted to your books as one tidy summary.",
-          "explain": [
-            "If the counted cash is different from what Tenali expects, you can see the difference before you close."
-          ],
-          "start": 186.0,
-          "end": 199.0
+          "start": 162.0,
+          "end": 174.0
         },
         {
           "id": "returns",
           "title": "Returns and damaged stock",
           "screen": "/portal/accounting/returns",
           "menu": "Accounting > Sales Returns",
-          "narration": "Customer returns, returns to suppliers, and damaged or lost stock each have their own simple screen, so your stock and your books always agree.",
+          "narration": "When a customer brings goods back, Sales Returns puts them back into stock and records the refund from cash or bank.",
           "explain": [
-            "Use Sales Returns, Purchase Returns and Stock Write-offs from the Accounting menu."
+            "Sales Returns works in simple accounting and in full books. Purchase Returns and Stock Write-offs come with the full books."
           ],
-          "start": 199.0,
-          "end": 212.0
+          "start": 174.0,
+          "end": 184.0
         },
         {
-          "id": "statements",
-          "title": "Profit and balance sheet",
-          "screen": "/portal/accounting/statements",
-          "menu": "Accounting > Balance Sheet & Profit",
-          "narration": "Your profit report and balance sheet are always up to date. Reports and Exports lets you download them for your accountant or for GST filing.",
+          "id": "two-ways",
+          "title": "Simple accounting or full books",
+          "screen": "/portal/setup",
+          "menu": "Operations Portal > First-day setup",
+          "narration": "Every business starts with simple accounting: billing, stock, money in and out, expenses and loans. For a complete finance system, request the full books with one button. You can turn them off later, and your sales stay.",
+          "explain": [
+            "Simple accounting suits a shop whose accountant keeps the books elsewhere. The full books add ledgers, profit and loss, balance sheet, GST and the day-end close."
+          ],
+          "start": 184.0,
+          "end": 204.0
+        },
+        {
+          "id": "full-books",
+          "title": "With the full books on",
+          "screen": "/portal/accounting",
+          "menu": "Accounting > Accounting Dashboard",
+          "narration": "With the full books on, you get a live profit report, balance sheet and GST, and a quick day-end close for each shop.",
           "explain": [
             "There is no year-end rush. Every sale, purchase and payment is already in the books."
           ],
-          "start": 212.0,
-          "end": 225.0
+          "start": 204.0,
+          "end": 215.0
         }
       ]
     },
     {
       "title": "Grow online",
       "summary": "Tenali AI, your own online shop and your team.",
-      "start": 225.0,
+      "start": 215.0,
       "steps": [
         {
           "id": "ai",
@@ -248,8 +236,8 @@
           "explain": [
             "AI help needs to be switched on for your business."
           ],
-          "start": 225.0,
-          "end": 243.0
+          "start": 215.0,
+          "end": 233.0
         },
         {
           "id": "storefront",
@@ -260,8 +248,8 @@
           "explain": [
             "You can also connect your own domain name and choose Shiprocket, your own courier or store pickup."
           ],
-          "start": 243.0,
-          "end": 260.0
+          "start": 233.0,
+          "end": 250.0
         },
         {
           "id": "team",
@@ -272,15 +260,15 @@
           "explain": [
             "Owners and administrators can see everything. Other members only see the screens you allow."
           ],
-          "start": 260.0,
-          "end": 269.0
+          "start": 250.0,
+          "end": 259.0
         }
       ]
     },
     {
       "title": "Help is close by",
       "summary": "Queries, tickets, notifications and the help page.",
-      "start": 269.0,
+      "start": 259.0,
       "steps": [
         {
           "id": "queries",
@@ -291,8 +279,8 @@
           "explain": [
             "A query closes by itself if there is no reply from you for two days after the Tenali team answers. You can always open a new one."
           ],
-          "start": 269.0,
-          "end": 285.0
+          "start": 259.0,
+          "end": 275.0
         },
         {
           "id": "help",
@@ -303,8 +291,8 @@
           "explain": [
             "Open Help & Guides from My Workspace at any time."
           ],
-          "start": 285.0,
-          "end": 295.0
+          "start": 275.0,
+          "end": 285.0
         },
         {
           "id": "thanks",
@@ -319,8 +307,8 @@
           "explain": [
             "Thank you for watching."
           ],
-          "start": 295.0,
-          "end": 310.0
+          "start": 285.0,
+          "end": 300.0
         }
       ]
     }

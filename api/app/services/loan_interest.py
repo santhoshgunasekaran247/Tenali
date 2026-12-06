@@ -112,7 +112,8 @@ def record_instalment(db, party_id: UUID, side: str, account_id: UUID, principal
     if interest > 0:
         reference = f"instalment:{idempotency_key}"[:200]
         already = db.execute(text("""select id from account_transactions where company_id=:company
-            and category='loan_interest' and reference=:reference"""),
+            and category in ('loan_interest','loan_interest_paid','loan_interest_received')
+            and reference=:reference"""),
             {"company": company, "reference": reference}).scalar_one_or_none()
         if already:
             result["interest"] = {"id": already, "replayed": True}
@@ -124,7 +125,8 @@ def record_instalment(db, party_id: UUID, side: str, account_id: UUID, principal
         result["interest"] = AccountsService(db).create_transaction(company, AccountTransactionCreate(
             from_account_id=account_id if side == "borrow" else None,
             to_account_id=account_id if side == "lend" else None,
-            counterpart_ledger_account_id=counterpart, amount=interest, category="loan_interest",
+            counterpart_ledger_account_id=counterpart, amount=interest,
+            category="loan_interest_paid" if side == "borrow" else "loan_interest_received",
             reference=reference,
             description=(f"{description} - {notes}" if notes else description)[:500],
             transaction_date=payment_date), commit=False)

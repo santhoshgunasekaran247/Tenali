@@ -2,6 +2,9 @@ import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from 
 import { Link } from "react-router-dom";
 import { ArrowRight, CheckCircle2, TrendingUp, Truck, Users, Wallet } from "lucide-react";
 import { useAuth } from "../features/auth";
+import { useBooksMode } from "../features/booksMode";
+import { api } from "../api";
+import type { Account, SimpleReturnableSale, SimpleSaleReturn } from "../types";
 import {
   ACCOUNT_GROUPS, ACCOUNT_TYPE_LABELS, financialYearStart, formatMoney, groupLabel, ledgerRequest,
   type LedgerAccount, type LedgerDirectory, type LedgerRef,
@@ -469,7 +472,134 @@ const returnsHelp: HelpContent = {
 type Returnable = { id: string; invoice_number: string; invoice_date: string; customer_name: string; store_name: string | null;
   total: string; fully_collected: boolean; lines: Array<{ line: number; name: string; quantity: string; returned: string; returnable: string }> };
 
+const simpleReturnsHelp: HelpContent = {
+  what: "Take goods back from a customer and give their money back. The items go back into the shop's stock and the refund is recorded as money paid out of the cash drawer or bank account you choose.",
+  when: "When a customer brings back items from a bill they have fully paid.",
+  steps: [
+    "Search the bill by number or customer name and click ‘Return items’.",
+    "Enter how many of each item are coming back (up to the quantity still returnable).",
+    "Choose the cash drawer or bank/UPI account the refund is paid from, and write the reason.",
+    "Press ‘Return items and refund’. Pressing it again never refunds twice.",
+  ],
+  tip: "If the customer has not paid yet and is returning everything, cancel the sale in Sales instead. The refund appears in Expenses → spending summary as a sales refund, and the items show again in Product Inventory.",
+};
+
+function newRequestKey() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+}
+
 export function SalesReturnsPage() {
+  const { ledgerScreens, loaded } = useBooksMode();
+  const [statusFailed, setStatusFailed] = useState(false);
+  useEffect(() => { if (!loaded) api.booksStatus().catch(() => setStatusFailed(true)); }, [loaded]);
+  if (!loaded && !statusFailed) return <AccountingShell title="Sales returns & refunds" help={simpleReturnsHelp}
+    intro="Loading..."><p role="status">Loading...</p></AccountingShell>;
+  return ledgerScreens ? <BooksSalesReturns /> : <SimpleSalesReturns />;
+}
+
+function SimpleSalesReturns() {
+  const { user } = useAuth();
+  const canPost = user?.role === "owner" || user?.role === "admin" || user?.role === "accountant" || user?.role === "staff";
+  const [search, setSearch] = useState("");
+  const [sales, setSales] = useState<SimpleReturnableSale[]>([]);
+  const [returns, setReturns] = useState<SimpleSaleReturn[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [chosen, setChosen] = useState<SimpleReturnableSale | null>(null);
+  const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [refund, setRefund] = useState("");
+  const [reason, setReason] = useState("");
+  const [requestKey, setRequestKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const load = useCallback(async (term = "") => {
+    try {
+      const [found, done] = await Promise.all([api.simpleReturnableSales(term), api.simpleSaleReturns()]);
+      setSales(found); setReturns(done.items);
+    } catch (failure) { setError(errorText(failure, "Could not load sales.")); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    api.accounts({ active_only: true }).then(result => setAccounts(result.items.filter(account =>
+      !account.party_id && ["cash", "bank", "upi"].includes(account.account_type)))).catch(() => setAccounts([]));
+  }, []);
+  const refundValue = chosen ? chosen.lines.reduce((sum, line) => {
+    const quantity = Number(quantities[line.line] || 0);
+    return sum + (Number(line.quantity) ? Number(line.total) * quantity / Number(line.quantity) : 0);
+  }, 0) : 0;
+  function choose(sale: SimpleReturnableSale) {
+    setChosen(sale); setQuantities({}); setMessage(""); setError(""); setRequestKey(newRequestKey());
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!chosen) return;
+    const lines = Object.entries(quantities).filter(([, value]) => Number(value) > 0)
+      .map(([line, quantity]) => ({ line: Number(line), quantity }));
+    if (!lines.length) { setError("Enter a quantity for at least one item."); return; }
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await api.createSimpleSaleReturn({ request_key: requestKey, invoice_id: chosen.id, lines,
+        refund_account_id: refund, reason });
+      setMessage(`${result.replayed ? "Already saved" : "Return saved"}: refund of ${formatMoney(result.total)} paid out and the items are back in stock.`);
+      setChosen(null); setReason(""); setQuantities({});
+      await load(search);
+    } catch (failure) { setError(errorText(failure, "The return could not be saved. Retry — it will not refund twice.")); }
+    finally { setBusy(false); }
+  }
+  return <AccountingShell title="Sales returns & refunds" help={simpleReturnsHelp}
+    intro="Take goods back from a paid sale: the items go back into stock and the customer's money is paid back from cash or bank.">
+    {error ? <p className="ops-error" role="alert">{error}</p> : null}
+    {message ? <p className="gl-success" role="status">{message}</p> : null}
+    <section className="ops-card">
+      <div className="ops-card-head"><h2>Find the bill</h2></div>
+      <form className="acct-inline-form" onSubmit={event => { event.preventDefault(); void load(search); }}>
+        <label>Bill number or customer<input value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
+        <button className="btn btn-secondary">Search</button>
+      </form>
+      <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Bill</th><th>Date</th><th>Customer</th><th>Store</th>
+        <th className="acct-amount">Total</th><th>Status</th><th /></tr></thead>
+        <tbody>{sales.map(sale => {
+          const left = sale.lines.reduce((sum, line) => sum + Number(line.returnable), 0);
+          return <tr key={sale.id}><td>{sale.invoice_number}</td><td>{sale.invoice_date}</td><td>{sale.customer_name}</td>
+            <td>{sale.store_name || "—"}</td><td className="acct-amount">{formatMoney(sale.total)}</td>
+            <td>{!sale.fully_collected ? "Collect payment first" : left > 0 ? `${left} item(s) returnable` : "Fully returned"}</td>
+            <td>{canPost && sale.fully_collected && left > 0 ? <button className="ops-link-btn" type="button" onClick={() => choose(sale)}>Return items</button> : null}</td></tr>;
+        })}</tbody></table></div>
+      {!sales.length ? <p className="ops-copy-note">No sales of stock items found. Only bills with products from your inventory can be returned here.</p> : null}
+    </section>
+    {chosen ? <section className="ops-card">
+      <div className="ops-card-head"><h2>Return from {chosen.invoice_number}</h2></div>
+      <form className="gl-form" onSubmit={event => void submit(event)}>
+        {chosen.lines.map(line => <label key={line.line}>{line.name} — sold {Number(line.quantity)}, already returned {Number(line.returned)}
+          <input type="number" min="0" max={line.returnable} step="any" disabled={Number(line.returnable) <= 0}
+            value={quantities[line.line] || ""} onChange={event => setQuantities({ ...quantities, [line.line]: event.target.value })} /></label>)}
+        <label>Refund paid from<select required value={refund} onChange={event => setRefund(event.target.value)}>
+          <option value="">Choose cash drawer or bank account</option>
+          {accounts.map(account => <option key={account.id} value={account.id}>{account.nickname}{account.store_name ? ` · ${account.store_name}` : ""}</option>)}
+        </select></label>
+        {!accounts.length ? <p className="ops-copy-note">Add a cash or bank account in Accounting → Cash &amp; bank first.</p> : null}
+        <label>Reason<input required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)}
+          placeholder="e.g. damaged, wrong size" /></label>
+        <p className="ops-copy-note">Refund to pay back: <strong>{formatMoney(refundValue)}</strong> (the billed price of the items, GST included).</p>
+        <div className="gl-form-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => setChosen(null)}>Cancel</button>
+          <button className="btn" disabled={busy || !refund || refundValue <= 0}>Return items and refund</button>
+        </div>
+      </form>
+    </section> : null}
+    <section className="ops-card">
+      <div className="ops-card-head"><h2>Recent returns</h2></div>
+      <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Date</th><th>Bill</th><th>Customer</th>
+        <th className="acct-amount">Refund</th><th>Paid from</th><th>Reason</th></tr></thead>
+        <tbody>{returns.map(row => <tr key={row.id}><td>{row.return_date}</td><td>{row.invoice_number}</td>
+          <td>{row.customer_name}</td><td className="acct-amount">{formatMoney(row.total)}</td>
+          <td>{row.refund_account_name || "—"}</td><td>{row.reason}</td></tr>)}</tbody></table></div>
+      {!returns.length ? <p className="ops-copy-note">No returns yet.</p> : null}
+    </section>
+  </AccountingShell>;
+}
+
+function BooksSalesReturns() {
   const canPost = useCanPost();
   const today = isoDate(new Date());
   const { directory } = useDirectory(today);

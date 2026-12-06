@@ -18,6 +18,7 @@ from app.services.billing_service import BillingService
 from app.services import product_sale_ledger
 from app.services.quotation_service import QuotationService
 from app.services.document_cancellation import Cancellation,cancel_document
+from app.services.simple_sale_returns import SimpleSaleReturnInput
 from app.schemas.parties import PartyCreate, PartyOut
 from app.services.parties_service import PartiesService
 
@@ -66,6 +67,39 @@ def add_billing_customer(payload: PartyCreate, company_id: str | None = None, db
 def cancel_invoice(invoice_id: str,payload:Cancellation,company_id:str|None=None,db:Session=Depends(get_db)):
     company=BillingService(db)._resolve_company_id(company_id)
     return cancel_document(db,company,"invoice",invoice_id,payload)
+
+
+def _encoded(value):
+    from decimal import Decimal
+    from fastapi.encoders import jsonable_encoder
+    return jsonable_encoder(value, custom_encoder={Decimal: lambda number: format(number, "f")})
+
+
+@router.get("/sale-returns")
+def list_simple_sale_returns(company_id: str | None = None, db: Session = Depends(get_db)):
+    from app.services import simple_sale_returns
+    company = BillingService(db)._resolve_company_id(company_id)
+    return _encoded({"books_on": simple_sale_returns.books_on(db, company),
+                     "items": simple_sale_returns.list_returns(db, company)})
+
+
+@router.get("/sale-returns/returnable")
+def list_simple_returnable_sales(search: str | None = Query(default=None, max_length=80), company_id: str | None = None,
+                                 db: Session = Depends(get_db)):
+    from app.services import simple_sale_returns
+    company = BillingService(db)._resolve_company_id(company_id)
+    return _encoded(simple_sale_returns.returnable_sales(db, company, search))
+
+
+@router.post("/sale-returns", status_code=201)
+def create_simple_sale_return(payload: SimpleSaleReturnInput, company_id: str | None = None,
+                              db: Session = Depends(get_db)):
+    from app.services import simple_sale_returns
+    company = BillingService(db)._resolve_company_id(company_id)
+    user = (db.info.get("tenant_context") or {}).get("user_id")
+    result = simple_sale_returns.return_sale(db, company, payload, user)
+    db.commit()
+    return _encoded(result)
 
 
 @router.get("/invoices", response_model=InvoiceListResponse)

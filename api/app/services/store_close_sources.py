@@ -22,6 +22,19 @@ def _has_table(db, name: str) -> bool:
 def prepare(db, company: str, payload) -> dict:
     if payload.business_date > date.today():
         raise HTTPException(422, "A future store day cannot be closed")
+    # When a trading company starts its books, the cash, bank and stock balances at that moment are carried in.
+    # Sales and receipts recorded before then are already inside those balances, so the close must skip them.
+    started_at = db.execute(text("select books_started_at from companies where id=:company"),
+                            {"company": company}).scalar_one_or_none()
+    before_books = {"company": company, "store": payload.store_id, "day": payload.business_date,
+                    "started": started_at}
+    skipped = db.execute(text("""select
+        (select count(*) from invoices i where i.company_id=:company and i.store_id=:store and i.invoice_date=:day
+            and i.created_at<cast(:started as timestamptz)) as invoices,
+        (select count(*) from account_transactions t where t.company_id=:company and t.store_id=:store
+            and t.transaction_date=:day and t.created_at<cast(:started as timestamptz)
+            and t.source_type in ('invoice','receivable_payment','reversal')) as payments"""),
+        before_books).mappings().one() if started_at else {"invoices": 0, "payments": 0}
     invoices = db.execute(text("""select i.id,i.invoice_number,i.status,i.subtotal,i.gst_total,i.total,
         i.document_data,coalesce(i.sales_gl_voucher_id,x.voucher_id,g.voucher_id) as linked_voucher_id,
         v.posted as linked_voucher_posted
@@ -30,8 +43,9 @@ def prepare(db, company: str, payload) -> dict:
         left join test_goods_sales_links g on g.company_id=i.company_id and g.invoice_id=i.id
         left join gl_vouchers v on v.company_id=i.company_id
             and v.id=coalesce(i.sales_gl_voucher_id,x.voucher_id,g.voucher_id)
-        where i.company_id=:company and i.store_id=:store and i.invoice_date=:day order by i.id limit 10001"""),
-        {"company": company, "store": payload.store_id, "day": payload.business_date}).mappings().all()
+        where i.company_id=:company and i.store_id=:store and i.invoice_date=:day
+          and (cast(:started as timestamptz) is null or i.created_at>=cast(:started as timestamptz))
+        order by i.id limit 10001"""), before_books).mappings().all()
     payments = db.execute(text("""select t.id,t.amount,t.from_account_id,t.to_account_id,t.source_type,
         t.source_id,t.cash_gl_voucher_id,t.reversal_of_transaction_id,
         m.ledger_account_id as tender_ledger_account_id,v.posted as linked_voucher_posted
@@ -43,8 +57,8 @@ def prepare(db, company: str, payload) -> dict:
               (t.source_type='reversal' and exists(select 1 from account_transactions original
                 where original.company_id=t.company_id and original.id=t.reversal_of_transaction_id
                   and original.source_type in ('invoice','receivable_payment'))))
-        order by t.id limit 10001"""),
-        {"company": company, "store": payload.store_id, "day": payload.business_date}).mappings().all()
+          and (cast(:started as timestamptz) is null or t.created_at>=cast(:started as timestamptz))
+        order by t.id limit 10001"""), before_books).mappings().all()
     if len(invoices) + len(payments) > 10000:
         raise HTTPException(422, "This day exceeds the close workflow's 10,000-source limit")
     day_params = {"company": company, "store": payload.store_id, "day": payload.business_date}
@@ -150,6 +164,7 @@ def prepare(db, company: str, payload) -> dict:
         "store_id": payload.store_id, "business_date": payload.business_date,
         "totals": totals, "invoice_count": len(invoices), "unlinked_invoice_count": unlinked,
         "payment_count": len(payments), "invoices": [dict(row) for row in invoices],
+        "before_books": {"invoices": skipped["invoices"], "payments": skipped["payments"]},
         "payments": [dict(row) for row in payments],
         "lines": [line.model_dump(mode="json") for line in lines], "posting_required": bool(lines),
         "store_expenses": [dict(row) for row in expenses],

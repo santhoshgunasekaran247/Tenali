@@ -128,6 +128,18 @@ class DashboardService:
                 group by line->>'product_id',coalesce(p.name,line->>'description'),p.image_url,p.uom
                 order by quantity desc,name,product_id limit 5
             """), params).mappings().all()
+            returned = one("""
+                select count(*) returns,coalesce(sum(r.total),0) total from (
+                    select company_id,invoice_id,return_date,total from sale_returns
+                    union all
+                    select company_id,invoice_id,return_date,total from product_sale_returns) r
+                join invoices i on i.id=r.invoice_id and i.company_id=r.company_id
+                where r.company_id=:company
+                    and (cast(:stores as uuid[]) is null or i.store_id=any(cast(:stores as uuid[])))
+                    and r.return_date>=:start and r.return_date<=:end
+            """)
+            sales = {**sales, "gross_total": sales["total"], "returns": returned["returns"],
+                     "returns_total": returned["total"], "total": sales["total"] - returned["total"]}
             result["sales"] = {**sales, "top_items": [dict(row) for row in top]}
         if permitted("accounts") and stores is None:
             cash_flow = one(f"""

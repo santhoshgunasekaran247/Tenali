@@ -36,14 +36,14 @@ def purchase_goes_to_books(db, company: str, payload: PurchaseCreate) -> bool:
 
 def price_purchase(db, company: str, payload: PurchaseCreate) -> PurchaseCreate:
     """A copy of the bill with each line's HSN rate applied and subtotal, GST and total worked out."""
-    from app.services.commerce_stock import purchase_line_totals, resolve_product_lines
+    from app.services.commerce_stock import purchase_line_totals, resolve_product_lines, supplier_has_gstin
     from app.services.masters_service import MastersService
 
     priced = payload.model_copy(deep=True)
     existing = [line for line in priced.lines if not line.new_product]
     resolve_product_lines(db, company, existing, str(priced.vendor_party_id), allow_drafts=True, persist_hsn=False)
     MastersService(db).apply_hsn_rates(priced.lines, company)
-    purchase_line_totals(priced)
+    purchase_line_totals(priced, supplier_has_gstin(db, company, priced.vendor_party_id))
     return priced
 
 

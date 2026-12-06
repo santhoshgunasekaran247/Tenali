@@ -16,7 +16,7 @@ from app.schemas.purchases import PurchaseCreate, PurchasePaymentCreate
 from app.services.accounts_service import AccountsService
 from app.services.billing_service import BillingService
 from app.services.collections_service import CollectionsService
-from app.services.commerce_stock import active_hsn, purchase_line_totals, resolve_product_lines
+from app.services.commerce_stock import active_hsn, purchase_line_totals, resolve_product_lines, supplier_has_gstin
 from app.services.inventory_service import InventoryService
 from app.services.invoice_document import build_invoice_document
 from app.services.masters_service import MastersService
@@ -184,7 +184,7 @@ def document_preview(db, company, action, values):
         model = prepare_purchase(db, company, model)
         resolve_product_lines(db, company, existing, str(model.vendor_party_id), allow_drafts=True, persist_hsn=False)
         MastersService(db).apply_hsn_rates(model.lines, company)
-        lines = purchase_line_totals(model)
+        lines = purchase_line_totals(model, supplier_has_gstin(db, company, model.vendor_party_id))
         stock_store(db, company, str(model.store_id))
     else:
         books_setup.assert_books_open(db, company, "sale")

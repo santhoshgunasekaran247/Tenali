@@ -13,7 +13,50 @@ import { useCashTransactionStatus } from "../features/cashLedger";
 import { postingKey } from "../features/postingKey";
 import { channelLabel, paymentModeFor } from "../features/moneyAccounts";
 import { payOutAccounts } from "../features/payOutAccounts";
-import type { Account, AccountTransaction, AttachmentInput, Party } from "../types";
+import type { Account, AccountTransaction, AttachmentInput, Party, SpendingSummary } from "../types";
+import "../styles/accounting.css";
+
+const PURPOSE_LABELS: Record<string, string> = {
+  business_expense: "expense",
+  business_purchase: "supplier payment",
+  business_billing: "billing",
+  card_fees: "card / bank fee",
+  bank_charges: "card / bank fee",
+  loan_interest: "loan interest",
+  loan_interest_paid: "loan interest paid",
+  loan_interest_received: "interest received",
+  sales_refund: "sales refund",
+};
+const purposeLabel = (category?: string | null) =>
+  category ? PURPOSE_LABELS[category] || category.replace("business_", "").replace(/_/g, " ") : "";
+
+function monthRange() {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const from = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
+  const to = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return { from, to };
+}
+const rupees = (value: number | string) => `₹${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function SpendingSummaryCard() {
+  const [summary, setSummary] = useState<SpendingSummary | null>(null);
+  useEffect(() => {
+    const { from, to } = monthRange();
+    api.spendingSummary(from, to).then(setSummary).catch(() => setSummary(null));
+  }, []);
+  if (!summary) return null;
+  return <section className="ops-card" aria-label="Spending this month">
+    <div className="ops-card-head"><h2>Spending this month</h2></div>
+    <div className="acct-kpis">
+      {summary.items.map(item => <div className="acct-kpi" key={item.kind}><span>{item.label}</span>
+        <strong>{rupees(item.total)}</strong><small>{item.entries} {item.entries === 1 ? "entry" : "entries"}</small></div>)}
+      <div className="acct-kpi"><span>Total money spent</span><strong>{rupees(summary.total_spent)}</strong>
+        <small>Interest received is not subtracted</small></div>
+    </div>
+    <p className="ops-copy-note">Card machine and bank fees and loan interest are counted here automatically when you record them on the account or loan screens.</p>
+  </section>;
+}
 
 type PaymentForm = {
   from_account_id: string;
@@ -159,6 +202,8 @@ export function BusinessPaymentsPage() {
         </p>
       </section>
 
+      <SpendingSummaryCard />
+
       <section className="ops-grid ops-grid-single">
         <article className="ops-card">
           <div className="ops-card-head">
@@ -302,7 +347,7 @@ export function BusinessPaymentsPage() {
             <thead><tr><th>Date</th><th>Account</th><th>Purpose</th><th>Reference</th><th>Amount</th><th>Status</th><th>Files</th></tr></thead>
             <tbody>{payments.length ? payments.map((payment) => <tr key={payment.id}>
               <td>{payment.transaction_date}</td><td>{payment.from_account_name || "-"}</td>
-              <td>{payment.category?.replace("business_", "")}</td><td>{payment.reference || payment.description || "-"}</td>
+              <td>{purposeLabel(payment.category)}</td><td>{payment.reference || payment.description || "-"}</td>
               <td>{payment.amount.toFixed(2)}</td><td>{payment.is_reversed ? "Reversed" : "Posted"}</td>
               <td><button className="ops-link-btn" type="button" title="Receipts and bills" aria-label={`Attachments for payment ${payment.reference || payment.id}`}
                 onClick={() => setAttachmentTarget(payment)}><Paperclip size={16} aria-hidden="true" /></button></td>

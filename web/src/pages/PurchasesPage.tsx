@@ -131,7 +131,15 @@ export function PurchasesPage() {
   const [hsnMasters, setHsnMasters] = useState<HsnMaster[]>([]);
   const storeContext = useStores();
   const [storeFilter, setStoreFilter] = useState("");
-  const { subtotal, gstTotal, total } = calculateLineTotals(lines, false);
+  const lineTotals = calculateLineTotals(lines, false);
+  const selectedVendor = vendors.find(vendor => vendor.id === form.vendor_party_id);
+  const supplierWithoutGstin = Boolean(selectedVendor) && !selectedVendor?.gst_number?.trim();
+  const gstInCost = supplierWithoutGstin && lineTotals.gstTotal > 0;
+  const [gstInCostConfirmed, setGstInCostConfirmed] = useState(false);
+  // A supplier without a GSTIN cannot pass GST credit on, so the whole bill is the cost of the goods.
+  const subtotal = gstInCost ? lineTotals.total : lineTotals.subtotal;
+  const gstTotal = gstInCost ? 0 : lineTotals.gstTotal;
+  const total = lineTotals.total;
   const gstTreatment: GstReviewForm["treatment"] = companyGstRegistered === false
     ? "nonrecoverable_cost"
     : gstReview.treatment;
@@ -250,6 +258,9 @@ export function PurchasesPage() {
       }
       if (!subtotal || subtotal < 0) throw new Error("Subtotal must be greater than or equal to zero.");
       if (total <= 0) throw new Error("Total must be greater than zero.");
+      if (gstInCost && !gstInCostConfirmed) {
+        throw new Error("This supplier has no GSTIN. Add their GSTIN in Contacts first, or tick 'Record the full amount as purchase cost'.");
+      }
       if (amountPaid < 0) throw new Error("Amount paid cannot be negative.");
       if (amountPaid > total) throw new Error("Amount paid cannot exceed total.");
       if (amountPaid > 0 && !form.payment_mode) {
@@ -590,7 +601,7 @@ export function PurchasesPage() {
           <form className="ops-form" onSubmit={submit}>
             <StoreSelect value={storeContext.selectedId} onChange={storeContext.setSelectedId} stores={storeContext.stockStores} label="Receiving store" />
             <PartySelect parties={vendors} value={form.vendor_party_id} label="Supplier" required disabled={saving}
-              onChange={id => { setForm(previous => ({ ...previous, vendor_party_id: id })); setLines([newTaxLine()]); }} />
+              onChange={id => { setForm(previous => ({ ...previous, vendor_party_id: id })); setLines([newTaxLine()]); setGstInCostConfirmed(false); }} />
             {newSupplier ? <div className="purchase-inline-create" role="group" aria-label="New supplier" onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void saveNewSupplier(); } }}>
               <strong>New supplier</strong>
               <label>Name<input autoFocus value={newSupplier.name} maxLength={200}
@@ -649,6 +660,18 @@ export function PurchasesPage() {
 
             <TaxLinesEditor lines={lines} masters={hsnMasters} products={inventory} vendorId={form.vendor_party_id} onChange={setLines} disabled={saving}
               onHsnCreated={master => setHsnMasters(previous => [...previous.filter(item => item.id !== master.id), master])} />
+
+            {gstInCost ? <div className="purchase-books-note" role="note">
+              <p><strong>{selectedVendor?.legal_name || "This supplier"} has no GSTIN saved.</strong> GST on a bill can only be
+                claimed back when the supplier is GST registered. You have two choices:</p>
+              <ol>
+                <li>If the supplier's bill shows a GSTIN, add it to the supplier in <Link to="/portal/parties">Contacts</Link> first,
+                  then come back ? the GST of {lineTotals.gstTotal.toFixed(2)} will be recorded separately.</li>
+                <li>If they are not GST registered, record the whole bill of {total.toFixed(2)} as the cost of the goods. No GST is recorded.</li>
+              </ol>
+              <label className="ops-toggle"><input type="checkbox" checked={gstInCostConfirmed} disabled={saving}
+                onChange={event => setGstInCostConfirmed(event.target.checked)} />Record the full amount as purchase cost</label>
+            </div> : null}
 
             {postToBooks ? <div className="purchase-books-note">
               <p><strong>Saving this bill will:</strong> add the items to stock at this shop, add the bill to

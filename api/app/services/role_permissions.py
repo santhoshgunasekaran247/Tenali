@@ -25,6 +25,7 @@ OPERATION_WORDS = {"create": "add", "update": "change", "delete": "cancel or del
 WRITE_MENUS: tuple[tuple[str, tuple[str, ...]], ...] = tuple(sorted((
     ("/billing", ("sales",)),
     ("/billing/customers", ("sales", "contacts")),
+    ("/billing/sale-returns", ("sales_returns",)),
     ("/general-ledger", ("gl_setup",)),
     ("/general-ledger/accounts", ("chart",)),
     ("/general-ledger/vouchers", ("journal",)),

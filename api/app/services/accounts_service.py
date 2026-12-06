@@ -37,6 +37,19 @@ from app.services.runtime_schema import managed_schema
 from app.services.refund_settlements import PENDING_REFUND_SQL
 from app.services import borrowing_gl, cash_gl, purchase_gst_test_guard, purchase_payment_gl, sales_collection_gl, sales_gst_test_guard
 
+# Money the business spends: expenses, supplier payments, bank/card fees and loan interest paid. Older interest
+# entries carry the single category 'loan_interest'; money going out of an account marks them as interest paid.
+SPENDING_SQL = """(t.category in ('business_purchase','business_billing','business_expense','card_fees','loan_interest_paid')
+    or (t.category='loan_interest' and t.from_account_id is not null))"""
+SPENDING_TYPE_SQL = """case when t.category='business_expense' then 'expenses'
+    when t.category in ('business_purchase','business_billing') then 'supplier_payments'
+    when t.category='card_fees' then 'card_fees'
+    when t.category='loan_interest_paid' or (t.category='loan_interest' and t.from_account_id is not null) then 'interest_paid'
+    else 'interest_received' end"""
+SPENDING_TYPES = (("expenses", "Running expenses"), ("supplier_payments", "Payments to suppliers"),
+                  ("card_fees", "Bank & card fees"), ("interest_paid", "Loan interest paid"),
+                  ("interest_received", "Loan interest received (income)"))
+
 
 class AccountsService:
     def __init__(self, db: Session):
@@ -686,7 +699,7 @@ class AccountsService:
                 params.update(cursor_date=boundary["transaction_date"], cursor_created=boundary["created_at"], cursor_id=boundary["id"])
 
         if business_only:
-            query += " and t.category in ('business_purchase','business_billing','business_expense') and t.reversal_of_transaction_id is null"
+            query += f" and {SPENDING_SQL} and t.reversal_of_transaction_id is null"
         if account_id:
             query += " and (t.from_account_id = :account_id or t.to_account_id = :account_id)"
             params["account_id"] = account_id
@@ -720,6 +733,28 @@ class AccountsService:
             from app.services.pagination import cursor_page
             return cursor_page(rows, page_size, ("transaction_date", "created_at", "id"))
         return {"items": [dict(r) for r in rows]}
+
+    def spending_summary(self, company_id: str | None, from_date: str | None = None, to_date: str | None = None) -> dict:
+        """Money spent (and interest earned) in a period by type, ignoring reversed entries and pending refunds."""
+        resolved_company_id = self._resolve_company_id(company_id)
+        from_value = self._parse_iso_date(from_date, "from_date")
+        to_value = self._parse_iso_date(to_date, "to_date")
+        rows = self.db.execute(text(f"""
+            select {SPENDING_TYPE_SQL} as kind, count(*) as entries, coalesce(sum(t.amount),0) as total
+            from account_transactions t
+            where t.company_id=:company and t.reversal_of_transaction_id is null
+              and not exists(select 1 from account_transactions r where r.company_id=t.company_id
+                             and r.reversal_of_transaction_id=t.id)
+              and (cast(:from_date as date) is null or t.transaction_date>=cast(:from_date as date))
+              and (cast(:to_date as date) is null or t.transaction_date<=cast(:to_date as date))
+              and ({SPENDING_SQL} or t.category='loan_interest_received'
+                   or (t.category='loan_interest' and t.to_account_id is not null))
+            group by 1"""), {"company": resolved_company_id, "from_date": from_value, "to_date": to_value}).mappings().all()
+        totals = {row["kind"]: {"entries": row["entries"], "total": Decimal(row["total"])} for row in rows}
+        items = [{"kind": kind, "label": label, **totals.get(kind, {"entries": 0, "total": Decimal("0")})}
+                 for kind, label in SPENDING_TYPES]
+        spent = sum((item["total"] for item in items if item["kind"] != "interest_received"), Decimal("0"))
+        return {"items": items, "total_spent": spent, "from_date": from_value, "to_date": to_value}
 
     def account_tally(
         self,

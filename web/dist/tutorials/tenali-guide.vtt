@@ -36,347 +36,371 @@ If your sales are below the GST limit, switch GST registration off and Tenali pr
 00:00:57.079 --> 00:01:00.328
 a Bill of Supply instead of a tax invoice.
 
-00:01:02.600 --> 00:01:06.267
+00:01:02.600 --> 00:01:06.238
+Before your first sale, open First-day setup.
+
+00:01:06.238 --> 00:01:10.119
+Step one explains the two ways to keep accounts.
+
+00:01:10.119 --> 00:01:18.285
+Simple accounting keeps sales, purchases, stock, money in and out, expenses, customer dues and loans.
+
+00:01:18.285 --> 00:01:27.260
+Full books also write every entry into ledgers, with profit and loss, balance sheet, GST and the day-end close.
+
+00:01:27.260 --> 00:01:35.264
+Choose one, then follow the steps on the screen to add your accounts, loans, products and contacts.
+
+00:01:37.600 --> 00:01:41.267
 Add each shop or godown in Stores and Warehouses.
 
-00:01:06.267 --> 00:01:13.376
+00:01:41.267 --> 00:01:48.376
 Every store keeps its own stock and its own cash drawer, so you always know what is kept where.
 
-00:01:15.600 --> 00:01:22.542
+00:01:50.600 --> 00:01:57.542
 In Users and Roles, add each member of your staff with their email address and choose their role.
 
-00:01:22.542 --> 00:01:29.197
+00:01:57.542 --> 00:02:04.197
 Under Roles and permissions, tick which screens each role can view, add to, change or delete.
 
-00:01:29.197 --> 00:01:35.280
+00:02:04.197 --> 00:02:10.280
 A billing clerk might only see Sales, while your accountant sees the Accounting menu.
 
-00:01:37.600 --> 00:01:42.469
+00:02:12.600 --> 00:02:17.469
 Each kind of product has an HSN code that decides its GST rate.
 
-00:01:42.469 --> 00:01:51.280
+00:02:17.469 --> 00:02:26.280
 Add the codes you use once in HSN and GST, and every product with that code picks up the right rate automatically.
 
-00:01:53.600 --> 00:01:59.903
+00:02:28.600 --> 00:02:34.903
 Categories and Brands group your products, such as Kitchen, Pooja items or Home linen.
 
-00:01:59.903 --> 00:02:05.840
+00:02:34.903 --> 00:02:40.840
 They make products easier to find at the billing counter and in your online shop.
 
-00:02:08.600 --> 00:02:11.231
+00:02:43.600 --> 00:02:46.231
 Product Inventory is your catalogue.
 
-00:02:11.231 --> 00:02:18.832
+00:02:46.231 --> 00:02:53.832
 Add a product with its name, selling price, HSN code and the level at which you want a reorder reminder.
 
-00:02:18.832 --> 00:02:24.752
+00:02:53.832 --> 00:02:59.752
 The stock column shows what you have in each store, and low stock is highlighted.
 
-00:02:27.600 --> 00:02:30.292
+00:03:02.600 --> 00:03:05.292
 Bulk Upload saves hours of typing.
 
-00:02:30.292 --> 00:02:37.736
+00:03:05.292 --> 00:03:12.736
 Choose what you want to upload, such as products or contacts, and download its Excel template.
 
-00:02:37.736 --> 00:02:41.299
+00:03:12.736 --> 00:03:16.299
 Fill in one row per item and upload the file.
 
-00:02:41.299 --> 00:02:46.000
+00:03:16.299 --> 00:03:21.000
 Tenali checks every row first and shows exactly which cells need fixing.
 
-00:02:46.000 --> 00:02:50.880
+00:03:21.000 --> 00:03:25.880
 Nothing is saved until the whole file is correct.
 
-00:02:53.600 --> 00:02:57.744
+00:03:28.600 --> 00:03:32.744
 Contacts keeps your customers and suppliers together.
 
-00:02:57.744 --> 00:03:06.344
+00:03:32.744 --> 00:03:41.344
 Save the name, phone number, address and GST number once, and Tenali fills them in on every bill and purchase.
 
-00:03:08.600 --> 00:03:13.403
+00:03:43.600 --> 00:03:48.403
 When goods arrive, open Purchases and record the supplier's bill.
 
-00:03:13.403 --> 00:03:20.793
+00:03:48.403 --> 00:03:55.793
 Choose the supplier, the store receiving the goods, and add each product with its quantity and cost.
 
-00:03:20.793 --> 00:03:24.118
+00:03:55.793 --> 00:03:59.118
 Enter the GST exactly as printed on the bill.
 
-00:03:24.118 --> 00:03:30.104
+00:03:59.118 --> 00:04:05.104
 Your stock goes up, and the amount you owe the supplier is tracked until you pay.
 
-00:03:32.600 --> 00:03:38.987
+00:04:07.600 --> 00:04:13.987
 If you have more than one store, branch staff can ask for stock in Store Purchase Requests.
 
-00:03:38.987 --> 00:03:46.496
+00:04:13.987 --> 00:04:21.496
 The owner sees every request in one list and can approve it, buy the goods or move them from another store.
 
-00:03:48.600 --> 00:03:53.521
+00:04:23.600 --> 00:04:28.521
 If goods are faulty or extra, send them back with Purchase Returns.
 
-00:03:53.521 --> 00:03:57.855
+00:04:28.521 --> 00:04:32.855
 Choose the original purchase bill and the items going back.
 
-00:03:57.855 --> 00:04:03.144
+00:04:32.855 --> 00:04:38.144
 Your stock goes down, and the amount you owe the supplier goes down too.
 
-00:04:05.600 --> 00:04:09.346
+00:04:40.600 --> 00:04:44.346
 Sales and Quotations is your billing counter.
 
-00:04:09.346 --> 00:04:15.923
+00:04:44.346 --> 00:04:50.923
 Choose the customer, add products by name, and check the quantities and prices.
 
-00:04:15.923 --> 00:04:22.416
+00:04:50.923 --> 00:04:57.416
 Then choose how the customer paid: cash, UPI, card, or on credit to pay later.
 
-00:04:22.416 --> 00:04:25.496
+00:04:57.416 --> 00:05:00.496
 Save, and print or share the invoice.
 
-00:04:27.600 --> 00:04:31.511
+00:05:02.600 --> 00:05:06.511
 Orders from your online shop arrive in Online Orders.
 
-00:04:31.511 --> 00:04:36.676
+00:05:06.511 --> 00:05:11.676
 Check each order, pack it, and mark it as shipped or ready for pickup.
 
-00:04:36.676 --> 00:04:43.464
+00:05:11.676 --> 00:05:18.464
 The customer is kept informed, and the stock is reduced from the store that sends the goods.
 
-00:04:45.600 --> 00:04:49.484
-When a customer brings goods back, use Sales Returns.
+00:05:20.600 --> 00:05:25.482
+When a customer brings goods back from a paid bill, use Sales Returns.
 
-00:04:49.484 --> 00:04:52.854
-Pick the original bill and the items returned.
+00:05:25.482 --> 00:05:30.851
+Find the bill, enter how many of each item came back, choose the cash or bank
 
-00:04:52.854 --> 00:05:00.768
-The goods come back into stock, and you choose whether to refund the money or reduce what the customer owes.
+00:05:30.851 --> 00:05:34.547
+account the refund is paid from and write the reason.
 
-00:05:03.600 --> 00:05:11.565
+00:05:34.547 --> 00:05:41.312
+The items go back into stock and the refund is recorded once, even if you press the button twice.
+
+00:05:43.600 --> 00:05:51.565
 Refunds shows money you have to give back to customers, for example after a return or a cancelled online order.
 
-00:05:11.565 --> 00:05:17.952
+00:05:51.565 --> 00:05:57.952
 Record the refund from the right cash, bank or UPI account so your balances stay correct.
 
-00:05:20.600 --> 00:05:25.086
+00:06:00.600 --> 00:06:05.086
 Cash and Bank lists your cash drawers, bank accounts and UPI.
 
-00:05:25.086 --> 00:05:30.676
+00:06:05.086 --> 00:06:10.676
 Each one shows its running balance and every rupee that came in or went out.
 
-00:05:30.676 --> 00:05:38.840
+00:06:10.676 --> 00:06:18.840
 Use Record Transaction to move money between accounts, for example when you deposit the day's cash in the bank.
 
-00:05:41.600 --> 00:05:48.318
+00:06:21.600 --> 00:06:28.171
 Record shop expenses such as rent, electricity, salaries or tea for staff in Expenses.
 
-00:05:48.318 --> 00:05:53.474
+00:06:28.171 --> 00:06:33.213
 Choose which account the money came from and write a short reason.
 
-00:05:53.474 --> 00:05:57.536
-Expenses reduce your profit, exactly as they should.
+00:06:33.213 --> 00:06:42.000
+At the top, Spending this month adds up running expenses, supplier payments, bank and card fees, and loan interest.
 
-00:06:00.600 --> 00:06:07.906
+00:06:44.600 --> 00:06:51.906
 Customer Collections lists every bill that is not fully paid, with how many days it has been waiting.
 
-00:06:07.906 --> 00:06:14.200
+00:06:51.906 --> 00:06:58.200
 When a customer pays, open the bill, enter the amount and the account it was paid into.
 
-00:06:14.200 --> 00:06:15.864
+00:06:58.200 --> 00:06:59.864
 Part payments are fine.
 
-00:06:18.600 --> 00:06:25.342
+00:07:02.600 --> 00:07:09.047
 Card machines and online payment providers pay you a few days later, after taking a small fee.
 
-00:06:25.342 --> 00:06:31.797
+00:07:09.047 --> 00:07:15.219
 In Card and Online Payment Settlements, record the amount that actually reached your bank.
 
-00:06:31.797 --> 00:06:37.320
-Tenali records the fee as an expense, so the books match your bank statement.
+00:07:15.219 --> 00:07:20.637
+The card account comes back to zero, and the fee is counted under bank and card
 
-00:06:39.600 --> 00:06:47.959
+00:07:20.637 --> 00:07:24.272
+fees, so your spending and your bank statement agree.
+
+00:07:26.600 --> 00:07:34.792
 Borrowing and Lending tracks loans, such as money borrowed from a bank or a relative, or money you lent to someone.
 
-00:06:47.959 --> 00:06:52.248
-Record each payment and Tenali keeps the remaining balance.
+00:07:34.792 --> 00:07:38.710
+Record each instalment with its principal and interest.
 
-00:06:54.600 --> 00:06:55.865
+00:07:38.710 --> 00:07:46.760
+The principal reduces the loan; the interest is counted as spending, or as income when someone pays you interest.
+
+00:07:49.600 --> 00:07:50.865
 New to accounting?
 
-00:06:55.865 --> 00:07:03.384
+00:07:50.865 --> 00:07:58.384
 The Getting Started Guide explains each accounting screen in everyday words and tells you what to do first.
 
-00:07:05.600 --> 00:07:09.792
+00:08:00.600 --> 00:08:04.792
 Before you start, tell Tenali how much money you already have.
 
-00:07:09.792 --> 00:07:15.269
+00:08:04.792 --> 00:08:10.269
 In Bank Accounts Setup and Opening Balances, add your bank accounts and enter the
 
-00:07:15.269 --> 00:07:19.664
+00:08:10.269 --> 00:08:14.664
 balance in each one and in your cash drawer on the day you begin.
 
-00:07:22.600 --> 00:07:25.741
-Accounting Setup and Checks opens your books.
+00:08:17.600 --> 00:08:24.344
+When the full books are switched on for your business, a new business opens them from First-day setup.
 
-00:07:25.741 --> 00:07:31.395
-Tenali creates all the standard accounts for you, including clearing accounts for
+00:08:24.344 --> 00:08:29.765
+A business that already trades starts them from today: Tenali carries in the money
 
-00:07:31.395 --> 00:07:36.142
-Razorpay and cash on delivery, then checks that everything is ready.
+00:08:29.765 --> 00:08:35.121
+in each account, the stock and what customers and suppliers owe, then posts every
 
-00:07:36.142 --> 00:07:41.656
-After this, every sale, purchase and payment goes into the books automatically.
+00:08:35.121 --> 00:08:38.096
+new sale, purchase and payment automatically.
 
-00:07:44.600 --> 00:07:50.558
+00:08:40.600 --> 00:08:46.558
 The Accounting Dashboard shows four key numbers: money available in cash and bank,
 
-00:07:50.558 --> 00:07:56.515
+00:08:46.558 --> 00:08:52.515
 what customers owe you, what you owe suppliers, and your profit or loss this year.
 
-00:07:56.515 --> 00:08:03.272
+00:08:52.515 --> 00:08:59.272
 Below them, Needs your attention lists anything waiting, such as GST due or bills to collect.
 
-00:08:05.600 --> 00:08:10.359
+00:09:01.600 --> 00:09:06.359
 At the end of each day, open Store Daily Close for each shop.
 
-00:08:10.359 --> 00:08:13.636
+00:09:06.359 --> 00:09:09.636
 Count the cash in the drawer and enter it.
 
-00:08:13.636 --> 00:08:19.956
+00:09:09.636 --> 00:09:15.956
 Tenali compares it with the cash sales, shows any difference, and posts the day's
 
-00:08:19.956 --> 00:08:23.077
+00:09:15.956 --> 00:09:19.077
 sales to the books as one summary entry.
 
-00:08:23.077 --> 00:08:26.744
+00:09:19.077 --> 00:09:22.744
 UPI and card payments go to their own accounts.
 
-00:08:29.600 --> 00:08:35.201
+00:09:25.600 --> 00:09:31.201
 If goods are damaged, expired or lost, remove them with Stock Write-offs.
 
-00:08:35.201 --> 00:08:39.037
+00:09:31.201 --> 00:09:35.037
 Choose the product and quantity and give a reason.
 
-00:08:39.037 --> 00:08:44.408
+00:09:35.037 --> 00:09:40.408
 Stock goes down, and the loss is shown honestly in your profit report.
 
-00:08:46.600 --> 00:08:50.618
+00:09:42.600 --> 00:09:46.618
 The Day Book lists every accounting entry, day by day.
 
-00:08:50.618 --> 00:08:58.504
+00:09:46.618 --> 00:09:54.504
 Your accountant can also add a manual journal entry here for special cases, such as a year-end adjustment.
 
-00:09:01.600 --> 00:09:07.670
+00:09:57.600 --> 00:10:03.670
 Balance Sheet and Profit shows how much you earned, what you spent, and what your
 
-00:09:07.670 --> 00:09:11.417
+00:10:03.670 --> 00:10:07.417
 business owns and owes, for any period you choose.
 
-00:09:11.417 --> 00:09:13.216
+00:10:07.417 --> 00:10:09.216
 It is always up to date.
 
-00:09:15.600 --> 00:09:21.289
+00:10:11.600 --> 00:10:17.289
 Ledgers shows every entry for one account, such as a supplier or your bank.
 
-00:09:21.289 --> 00:09:25.537
+00:10:17.289 --> 00:10:21.537
 The Chart of Accounts lists all your accounts in groups.
 
-00:09:25.537 --> 00:09:28.344
+00:10:21.537 --> 00:10:24.344
 These are mainly for your accountant.
 
-00:09:30.600 --> 00:09:36.085
+00:10:26.600 --> 00:10:32.085
 Reports and Exports gives you sales, purchase, stock and GST registers for any
 
-00:09:36.085 --> 00:09:41.851
+00:10:32.085 --> 00:10:37.851
 period, and lets you export them as files to share with your accountant or use for
 
-00:09:41.851 --> 00:09:42.624
+00:10:37.851 --> 00:10:38.624
 GST filing.
 
-00:09:45.600 --> 00:09:50.193
+00:10:41.600 --> 00:10:46.193
 Storefront Design turns your product list into your own website.
 
-00:09:50.193 --> 00:09:57.442
+00:10:46.193 --> 00:10:53.442
 Pick a design, set your colours, add banners and choose which product groups appear on the home page.
 
-00:09:57.442 --> 00:10:00.384
+00:10:53.442 --> 00:10:56.384
 Preview the shop before you switch it on.
 
-00:10:02.600 --> 00:10:08.539
+00:10:58.600 --> 00:11:04.539
 To take orders online, connect Razorpay for online payments, and choose cash on
 
-00:10:08.539 --> 00:10:12.674
+00:11:04.539 --> 00:11:08.674
 delivery, Shiprocket, your own courier or store pickup.
 
-00:10:12.674 --> 00:10:17.936
+00:11:08.674 --> 00:11:13.936
 Customers can also send a WhatsApp enquiry list without paying online.
 
-00:10:20.600 --> 00:10:22.669
+00:11:16.600 --> 00:11:18.669
 Already own a web address?
 
-00:10:22.669 --> 00:10:29.432
+00:11:18.669 --> 00:11:25.432
 Connect it in Storefront Domains, and customers can reach your shop at your own name.
 
-00:10:31.600 --> 00:10:36.960
+00:11:27.600 --> 00:11:32.960
 Store Policies holds your returns, shipping, privacy and terms pages.
 
-00:10:36.960 --> 00:10:41.776
+00:11:32.960 --> 00:11:37.776
 Customers can read them in your online shop before they order.
 
-00:10:44.600 --> 00:10:50.174
+00:11:40.600 --> 00:11:46.174
 Tenali AI answers questions about your business in plain English, such as which
 
-00:10:50.174 --> 00:10:53.490
+00:11:46.174 --> 00:11:49.490
 products are running low or who owes you money.
 
-00:10:53.490 --> 00:11:00.687
+00:11:49.490 --> 00:11:56.687
 It can read a supplier bill and prepare a draft purchase, or turn a catalogue into a bulk upload file.
 
-00:11:00.687 --> 00:11:04.568
+00:11:56.687 --> 00:12:00.568
 You always review and confirm before anything is saved.
 
-00:11:07.600 --> 00:11:12.395
+00:12:03.600 --> 00:12:08.395
 The bell at the top shows how many notifications you have not read.
 
-00:11:12.395 --> 00:11:19.696
+00:12:08.395 --> 00:12:15.696
 Owners and administrators can also post a notice for everyone in the business, and delete old notices.
 
-00:11:22.600 --> 00:11:27.451
+00:12:18.600 --> 00:12:23.451
 Owners and administrators can raise a query to the Tenali team.
 
-00:11:27.451 --> 00:11:35.922
+00:12:23.451 --> 00:12:31.922
 It works like a chat: write your question, and the reply appears in the same conversation, updating by itself.
 
-00:11:35.922 --> 00:11:41.621
+00:12:31.922 --> 00:12:37.621
 If you do not reply for two days after the team answers, the query closes.
 
-00:11:41.621 --> 00:11:44.008
+00:12:37.621 --> 00:12:40.008
 You can always start a new one.
 
-00:11:46.600 --> 00:11:52.009
+00:12:42.600 --> 00:12:48.009
 When the Tenali team works on something for your business, they open a ticket.
 
-00:11:52.009 --> 00:11:57.626
+00:12:48.009 --> 00:12:53.626
 Tickets shows an overview of the issue, its status from Open to Closed, and every
 
-00:11:57.626 --> 00:12:00.400
+00:12:53.626 --> 00:12:56.400
 comment, so you can follow the progress.
 
-00:12:02.600 --> 00:12:09.182
+00:12:58.600 --> 00:13:05.182
 Audit Events records who did what and when, such as who changed a price or deleted a bill.
 
-00:12:09.182 --> 00:12:11.888
+00:13:05.182 --> 00:13:07.888
 It helps you keep your business safe.
 
-00:12:14.600 --> 00:12:20.420
+00:13:10.600 --> 00:13:16.420
 My Account holds your own name, sign-in details and the businesses you belong to.
 
-00:12:20.420 --> 00:12:26.456
+00:13:16.420 --> 00:13:22.456
 If you run more than one business, you can create a new workspace from My Workspace.
 
-00:12:28.600 --> 00:12:32.136
+00:13:24.600 --> 00:13:28.136
 You are ready to run your business with Tenali.
 
-00:12:32.136 --> 00:12:39.207
+00:13:28.136 --> 00:13:35.207
 Come back to Help and Guides whenever you need a reminder, and raise a query if you get stuck.
 
-00:12:39.207 --> 00:12:41.464
+00:13:35.207 --> 00:13:37.464
 Thank you for choosing Tenali.

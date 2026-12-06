@@ -133,6 +133,8 @@ class HistoryTests(unittest.TestCase):
 
         class SalesDb(FakeDb):
             def execute(self, query, params):
+                if "sale_returns" in str(query):
+                    return SalesResult([])
                 self.calls.append((str(query), dict(params)))
                 return SalesResult([])
 
@@ -171,7 +173,7 @@ class HistoryTests(unittest.TestCase):
 
         class SalesDb(FakeDb):
             def execute(self, query, params):
-                return SalesResult(self.rows)
+                return SalesResult([] if "sale_returns" in str(query) else self.rows)
 
         def invoice(number, document):
             return {
@@ -204,6 +206,41 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual((rows["legacy"]["supply_type"], rows["legacy"]["cgst"], rows["legacy"]["sgst"]),
                          ("INTRA_STATE", "0.03", "0.02"))
 
+    def test_sales_register_zeroes_cancelled_bills_and_lists_returns_as_credit_notes(self):
+        class SalesResult(Result):
+            def scalar_one_or_none(self):
+                return "33GST"
+
+        cancelled = {
+            "invoice_number": "INV-9", "invoice_date": date(2026, 1, 1), "customer_name": "Customer",
+            "customer_gst": None, "subtotal": "100", "gst_total": "18", "total": "118",
+            "amount_received": "0", "collection_status": "UNPAID", "reference": None,
+            "document_data": {"interstate": False}, "status": "CANCELLED", "cancelled_at": "2026-01-02",
+        }
+        credit = {
+            "invoice_number": "INV-8", "return_date": date(2026, 1, 3), "customer_name": "Customer",
+            "customer_gst": None, "subtotal": "50", "gst_total": "9", "total": "59", "reason": "damaged",
+            "document_data": {"interstate": False},
+        }
+
+        class SalesDb(FakeDb):
+            def execute(self, query, params):
+                return SalesResult([credit] if "sale_returns" in str(query) else [cancelled])
+
+        service = object.__new__(BillingService)
+        service.db = SalesDb([])
+        service._ensure_tables = lambda: None
+        service._resolve_company_id = lambda company: "company"
+        with patch("app.services.billing_service.allowed_stores", return_value=None):
+            rows = list(csv.DictReader(StringIO(service.export_sales_register_csv(None, all_time=True))))
+            unpaid = list(csv.DictReader(StringIO(service.export_sales_register_csv(
+                None, all_time=True, collection_status="UNPAID"))))
+        self.assertEqual((rows[0]["document_status"], rows[0]["invoice_total"], rows[0]["gst_total"]),
+                         ("CANCELLED", "0.00", "0.00"))
+        self.assertEqual((rows[1]["document_status"], rows[1]["invoice_total"], rows[1]["cgst"], rows[1]["sgst"]),
+                         ("CREDIT_NOTE", "-59.00", "-4.50", "-4.50"))
+        self.assertEqual([row["document_status"] for row in unpaid], ["CANCELLED"])
+
     def test_sales_register_rejects_incomplete_or_inconsistent_tax_components(self):
         class SalesResult(Result):
             def scalar_one_or_none(self):
@@ -211,7 +248,7 @@ class HistoryTests(unittest.TestCase):
 
         class SalesDb(FakeDb):
             def execute(self, query, params):
-                return SalesResult(self.rows)
+                return SalesResult([] if "sale_returns" in str(query) else self.rows)
 
         service = object.__new__(BillingService)
         service._ensure_tables = lambda: None

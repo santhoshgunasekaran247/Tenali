@@ -7,7 +7,7 @@
   "captions": "/tutorials/tenali-guide.vtt",
   "chaptersTrack": "/tutorials/tenali-guide-chapters.vtt",
   "pdf": "/tutorials/tenali-user-guide.pdf",
-  "duration": 763.0,
+  "duration": 819.0,
   "chapters": [
     {
       "title": "Getting started",
@@ -71,6 +71,26 @@
           "end": 62.0
         },
         {
+          "id": "accounting-mode",
+          "title": "Simple accounting or full books",
+          "screen": "/portal/setup",
+          "menu": "Operations Portal > First-day setup",
+          "narration": "Before your first sale, open First-day setup. Step one explains the two ways to keep accounts. Simple accounting keeps sales, purchases, stock, money in and out, expenses, customer dues and loans. Full books also write every entry into ledgers, with profit and loss, balance sheet, GST and the day-end close. Choose one, then follow the steps on the screen to add your accounts, loans, products and contacts.",
+          "explain": [
+            "Simple accounting is right when your accountant keeps the books in another system and you use Tenali for billing, stock and expenses.",
+            "Choose full books when you want Tenali to be your complete finance system. The Tenali team switches them on after you raise a request with one button.",
+            "You can turn the full books off later. Sales, purchases, stock and payments stay; only the ledgers are removed, and the books can be started again."
+          ],
+          "how": [
+            "Open the Operations Portal and press First-day setup.",
+            "Read step one and choose Simple accounting or Full books.",
+            "Add your cash, bank, UPI and card accounts, and any loans.",
+            "Add your products and contacts, so they appear in the drop-down lists."
+          ],
+          "start": 62.0,
+          "end": 97.0
+        },
+        {
           "id": "stores",
           "title": "Stores and warehouses",
           "screen": "/portal/stores",
@@ -84,8 +104,8 @@
             "Press Add store and enter a short code and a name.",
             "Choose the state, so Tenali can work out the right GST."
           ],
-          "start": 62.0,
-          "end": 75.0
+          "start": 97.0,
+          "end": 110.0
         },
         {
           "id": "team",
@@ -103,15 +123,15 @@
             "Under Roles & permissions, tick the screens that role may use.",
             "Save. They can now sign in to your business."
           ],
-          "start": 75.0,
-          "end": 97.0
+          "start": 110.0,
+          "end": 132.0
         }
       ]
     },
     {
       "title": "Products and contacts",
       "summary": "GST codes, categories, products, bulk upload and contacts.",
-      "start": 97.0,
+      "start": 132.0,
       "steps": [
         {
           "id": "hsn",
@@ -127,8 +147,8 @@
             "Press Add, enter the HSN code, a short description and the GST rate.",
             "Save. Use this code when you add products."
           ],
-          "start": 97.0,
-          "end": 113.0
+          "start": 132.0,
+          "end": 148.0
         },
         {
           "id": "categories",
@@ -144,8 +164,8 @@
             "Press Add and type a name.",
             "Choose the category or brand when you add a product."
           ],
-          "start": 113.0,
-          "end": 128.0
+          "start": 148.0,
+          "end": 163.0
         },
         {
           "id": "inventory",
@@ -163,8 +183,8 @@
             "Enter the name, selling price, HSN code and reorder level.",
             "Save. Record a purchase to bring the item into stock."
           ],
-          "start": 128.0,
-          "end": 147.0
+          "start": 163.0,
+          "end": 182.0
         },
         {
           "id": "bulk-upload",
@@ -183,8 +203,8 @@
             "Upload the file and read the check results.",
             "Fix any rows shown in red, upload again, then confirm."
           ],
-          "start": 147.0,
-          "end": 173.0
+          "start": 182.0,
+          "end": 208.0
         },
         {
           "id": "contacts",
@@ -201,15 +221,15 @@
             "Enter the name, phone number and address, and the GST number if they have one.",
             "Save."
           ],
-          "start": 173.0,
-          "end": 188.0
+          "start": 208.0,
+          "end": 223.0
         }
       ]
     },
     {
       "title": "Buying stock",
       "summary": "Purchase bills, store requests and returns to suppliers.",
-      "start": 188.0,
+      "start": 223.0,
       "steps": [
         {
           "id": "purchases",
@@ -219,6 +239,7 @@
           "narration": "When goods arrive, open Purchases and record the supplier's bill. Choose the supplier, the store receiving the goods, and add each product with its quantity and cost. Enter the GST exactly as printed on the bill. Your stock goes up, and the amount you owe the supplier is tracked until you pay.",
           "explain": [
             "If you are GST-registered, the GST you pay on purchases can usually be claimed back. If not, Tenali adds it to the cost of the goods.",
+            "If the supplier has no GST number, GST cannot be claimed. Tenali asks you either to add the supplier's GST number in Contacts first, or to record the full amount, GST included, as the purchase cost.",
             "If you paid the supplier straight away, record the payment from the right cash or bank account."
           ],
           "how": [
@@ -228,8 +249,8 @@
             "Add each product with quantity and cost.",
             "Enter the GST from the bill, check the total and save."
           ],
-          "start": 188.0,
-          "end": 212.0
+          "start": 223.0,
+          "end": 247.0
         },
         {
           "id": "purchase-requests",
@@ -245,8 +266,8 @@
             "Under Ask to buy something, choose the store and products, then press Send request.",
             "The owner or administrator approves it, buys the goods and links the purchase bill."
           ],
-          "start": 212.0,
-          "end": 228.0
+          "start": 247.0,
+          "end": 263.0
         },
         {
           "id": "purchase-returns",
@@ -263,15 +284,15 @@
             "Enter the quantity of each item being returned.",
             "Check the amount and confirm."
           ],
-          "start": 228.0,
-          "end": 245.0
+          "start": 263.0,
+          "end": 280.0
         }
       ]
     },
     {
       "title": "Selling",
       "summary": "Bills, online orders, sales returns and refunds.",
-      "start": 245.0,
+      "start": 280.0,
       "steps": [
         {
           "id": "billing",
@@ -290,8 +311,8 @@
             "Choose the payment method and the amount received.",
             "Save, then print or share the invoice."
           ],
-          "start": 245.0,
-          "end": 267.0
+          "start": 280.0,
+          "end": 302.0
         },
         {
           "id": "online-orders",
@@ -307,26 +328,27 @@
             "Under Manage orders, open a new order and check the items and address.",
             "Approve, dispatch and mark the order as collected or delivered."
           ],
-          "start": 267.0,
-          "end": 285.0
+          "start": 302.0,
+          "end": 320.0
         },
         {
           "id": "sales-returns",
           "title": "Customer returns",
           "screen": "/portal/accounting/returns",
           "menu": "Accounting > Sales Returns",
-          "narration": "When a customer brings goods back, use Sales Returns. Pick the original bill and the items returned. The goods come back into stock, and you choose whether to refund the money or reduce what the customer owes.",
+          "narration": "When a customer brings goods back from a paid bill, use Sales Returns. Find the bill, enter how many of each item came back, choose the cash or bank account the refund is paid from and write the reason. The items go back into stock and the refund is recorded once, even if you press the button twice.",
           "explain": [
-            "Starting from the original bill makes sure the price and GST are reversed exactly."
+            "Returns work in simple accounting and in full books. With the full books, a credit note also reduces your sales and GST.",
+            "If the bill is not paid yet and everything is coming back, cancel the sale instead."
           ],
           "how": [
             "Open Accounting, then Sales Returns.",
-            "Find the original bill.",
-            "Enter the quantity returned for each item.",
-            "Choose how the customer is paid back and confirm."
+            "Search the bill by number or customer name and press Return items.",
+            "Enter the quantity coming back for each item.",
+            "Choose the refund account, write the reason and save."
           ],
-          "start": 285.0,
-          "end": 303.0
+          "start": 320.0,
+          "end": 343.0
         },
         {
           "id": "refunds",
@@ -342,15 +364,15 @@
             "Choose the refund that is waiting.",
             "Choose the account the money goes out from and confirm."
           ],
-          "start": 303.0,
-          "end": 320.0
+          "start": 343.0,
+          "end": 360.0
         }
       ]
     },
     {
       "title": "Money in and out",
       "summary": "Cash and bank, expenses, collections, card settlements and borrowing.",
-      "start": 320.0,
+      "start": 360.0,
       "steps": [
         {
           "id": "cash-bank",
@@ -366,16 +388,17 @@
             "Check the balance of each account.",
             "Use Record Transaction to move money between your own accounts."
           ],
-          "start": 320.0,
-          "end": 341.0
+          "start": 360.0,
+          "end": 381.0
         },
         {
           "id": "expenses",
           "title": "Expenses",
           "screen": "/portal/business-payments",
           "menu": "Accounting > Expenses",
-          "narration": "Record shop expenses such as rent, electricity, salaries or tea for staff in Expenses. Choose which account the money came from and write a short reason. Expenses reduce your profit, exactly as they should.",
+          "narration": "Record shop expenses such as rent, electricity, salaries or tea for staff in Expenses. Choose which account the money came from and write a short reason. At the top, Spending this month adds up running expenses, supplier payments, bank and card fees, and loan interest.",
           "explain": [
+            "Card machine fees and loan interest are counted automatically when you record them on the card settlement or loan screens. Interest you receive is shown separately as income.",
             "Keep the bill or receipt for every expense, in case you need it later."
           ],
           "how": [
@@ -384,8 +407,8 @@
             "Enter the amount, the reason and the account the money came from.",
             "Save."
           ],
-          "start": 341.0,
-          "end": 360.0
+          "start": 381.0,
+          "end": 404.0
         },
         {
           "id": "collections",
@@ -402,15 +425,15 @@
             "Press Record payment, enter the amount and choose the account.",
             "Save. The balance updates straight away."
           ],
-          "start": 360.0,
-          "end": 378.0
+          "start": 404.0,
+          "end": 422.0
         },
         {
           "id": "card-settlements",
           "title": "Card and online payment settlements",
           "screen": "/portal/accounting/card-settlements",
           "menu": "Accounting > Card & Online Payment Settlements",
-          "narration": "Card machines and online payment providers pay you a few days later, after taking a small fee. In Card and Online Payment Settlements, record the amount that actually reached your bank. Tenali records the fee as an expense, so the books match your bank statement.",
+          "narration": "Card machines and online payment providers pay you a few days later, after taking a small fee. In Card and Online Payment Settlements, record the amount that actually reached your bank. The card account comes back to zero, and the fee is counted under bank and card fees, so your spending and your bank statement agree.",
           "explain": [
             "Online shop payments through Razorpay and cash on delivery are tracked in their own clearing accounts until they reach your bank."
           ],
@@ -419,32 +442,33 @@
             "Choose the payments that were settled.",
             "Enter the amount received in the bank and confirm."
           ],
-          "start": 378.0,
-          "end": 399.0
+          "start": 422.0,
+          "end": 446.0
         },
         {
           "id": "borrowing",
           "title": "Borrowing and lending",
           "screen": "/portal/settlements",
           "menu": "Accounting > Borrowing & Lending",
-          "narration": "Borrowing and Lending tracks loans, such as money borrowed from a bank or a relative, or money you lent to someone. Record each payment and Tenali keeps the remaining balance.",
+          "narration": "Borrowing and Lending tracks loans, such as money borrowed from a bank or a relative, or money you lent to someone. Record each instalment with its principal and interest. The principal reduces the loan; the interest is counted as spending, or as income when someone pays you interest.",
           "explain": [
-            "Loans are not income or expense. Keeping them here keeps your profit figure correct."
+            "The loan itself is not income or expense, so it does not change your profit. Only the interest does.",
+            "Each interest entry is linked to its instalment, so your accountant or auditor can trace every rupee."
           ],
           "how": [
             "Open Accounting, then Borrowing & Lending.",
             "Add the loan with the person or bank and the amount.",
             "Record each repayment as it happens."
           ],
-          "start": 399.0,
-          "end": 414.0
+          "start": 446.0,
+          "end": 469.0
         }
       ]
     },
     {
-      "title": "Keeping the books",
-      "summary": "Opening the books, daily close, write-offs and reports.",
-      "start": 414.0,
+      "title": "Full books (optional)",
+      "summary": "Ledgers, profit and loss, balance sheet, GST and the day-end close, for businesses that turn on the full books.",
+      "start": 469.0,
       "steps": [
         {
           "id": "guide",
@@ -459,8 +483,8 @@
             "Open Accounting, then Getting Started Guide.",
             "Read the short steps in order."
           ],
-          "start": 414.0,
-          "end": 425.0
+          "start": 469.0,
+          "end": 480.0
         },
         {
           "id": "bank-accounts",
@@ -477,25 +501,26 @@
             "Enter the opening balance for each account and your cash.",
             "Save."
           ],
-          "start": 425.0,
-          "end": 442.0
+          "start": 480.0,
+          "end": 497.0
         },
         {
           "id": "gl-setup",
-          "title": "Open the books",
+          "title": "Start the full books",
           "screen": "/portal/general-ledger",
           "menu": "Accounting > Accounting Setup & Checks",
-          "narration": "Accounting Setup and Checks opens your books. Tenali creates all the standard accounts for you, including clearing accounts for Razorpay and cash on delivery, then checks that everything is ready. After this, every sale, purchase and payment goes into the books automatically.",
+          "narration": "When the full books are switched on for your business, a new business opens them from First-day setup. A business that already trades starts them from today: Tenali carries in the money in each account, the stock and what customers and suppliers owe, then posts every new sale, purchase and payment automatically.",
           "explain": [
-            "You only open the books once. Tenali shows a clear message if anything needs fixing first."
+            "Tenali creates all the standard accounts, including clearing accounts for Razorpay, cash on delivery and card machines. Existing cash, bank, UPI and card accounts are kept and linked.",
+            "Tenali shows a clear message if anything needs fixing first."
           ],
           "how": [
             "Open Accounting, then Accounting Setup & Checks.",
             "Follow the steps on the screen to open the books.",
             "Fix anything the checks point out."
           ],
-          "start": 442.0,
-          "end": 464.0
+          "start": 497.0,
+          "end": 520.0
         },
         {
           "id": "accounting-dashboard",
@@ -511,8 +536,8 @@
             "Read the four key numbers.",
             "Click any item in Needs your attention to deal with it."
           ],
-          "start": 464.0,
-          "end": 485.0
+          "start": 520.0,
+          "end": 541.0
         },
         {
           "id": "store-close",
@@ -522,7 +547,8 @@
           "narration": "At the end of each day, open Store Daily Close for each shop. Count the cash in the drawer and enter it. Tenali compares it with the cash sales, shows any difference, and posts the day's sales to the books as one summary entry. UPI and card payments go to their own accounts.",
           "explain": [
             "Close each day before you start the next one, so the books stay up to date.",
-            "If the cash count is short or extra, write a short note explaining why."
+            "If the cash count is short or extra, write a short note explaining why.",
+            "On the day the books start, sales made before the start are already inside the opening balances, so the close leaves them out."
           ],
           "how": [
             "Open Accounting, then Store Daily Close.",
@@ -530,8 +556,8 @@
             "Count the cash and enter the amount.",
             "Check the difference, if any, and confirm the close."
           ],
-          "start": 485.0,
-          "end": 509.0
+          "start": 541.0,
+          "end": 565.0
         },
         {
           "id": "write-offs",
@@ -547,8 +573,8 @@
             "Choose the store, the product and the quantity.",
             "Give a reason and confirm."
           ],
-          "start": 509.0,
-          "end": 526.0
+          "start": 565.0,
+          "end": 582.0
         },
         {
           "id": "vouchers",
@@ -563,8 +589,8 @@
             "Open Accounting, then Journal Entries & Day Book.",
             "Choose a date range to see the entries."
           ],
-          "start": 526.0,
-          "end": 541.0
+          "start": 582.0,
+          "end": 597.0
         },
         {
           "id": "statements",
@@ -580,8 +606,8 @@
             "Choose the period.",
             "Read the profit report and balance sheet."
           ],
-          "start": 541.0,
-          "end": 555.0
+          "start": 597.0,
+          "end": 611.0
         },
         {
           "id": "ledgers",
@@ -596,8 +622,8 @@
             "Open Accounting, then Ledgers.",
             "Choose an account and a period."
           ],
-          "start": 555.0,
-          "end": 570.0
+          "start": 611.0,
+          "end": 626.0
         },
         {
           "id": "reports",
@@ -606,22 +632,23 @@
           "menu": "Accounting > Reports & Exports",
           "narration": "Reports and Exports gives you sales, purchase, stock and GST registers for any period, and lets you export them as files to share with your accountant or use for GST filing.",
           "explain": [
-            "Choose the dates you need before you download."
+            "Choose the dates you need before you download.",
+            "In the sales register, a cancelled bill keeps its number with zero value, and goods returned appear as credit notes with minus amounts."
           ],
           "how": [
             "Open Accounting, then Reports & Exports.",
             "Set the period filters.",
             "Choose a report and export it."
           ],
-          "start": 570.0,
-          "end": 585.0
+          "start": 626.0,
+          "end": 641.0
         }
       ]
     },
     {
       "title": "Your online shop",
       "summary": "Design, payments and delivery, domain, policies and online customers.",
-      "start": 585.0,
+      "start": 641.0,
       "steps": [
         {
           "id": "storefront",
@@ -638,8 +665,8 @@
             "Add banners and choose the sections to show.",
             "Preview, then switch the shop on."
           ],
-          "start": 585.0,
-          "end": 602.0
+          "start": 641.0,
+          "end": 658.0
         },
         {
           "id": "checkout-setup",
@@ -656,8 +683,8 @@
             "Choose the delivery options you offer.",
             "Save."
           ],
-          "start": 602.0,
-          "end": 620.0
+          "start": 658.0,
+          "end": 676.0
         },
         {
           "id": "domains",
@@ -673,8 +700,8 @@
             "Enter your domain name.",
             "Follow the instructions to update your domain settings."
           ],
-          "start": 620.0,
-          "end": 631.0
+          "start": 676.0,
+          "end": 687.0
         },
         {
           "id": "policies",
@@ -690,15 +717,15 @@
             "Edit each policy in simple words.",
             "Save."
           ],
-          "start": 631.0,
-          "end": 644.0
+          "start": 687.0,
+          "end": 700.0
         }
       ]
     },
     {
       "title": "Tenali AI",
       "summary": "Ask questions and prepare drafts in plain English.",
-      "start": 644.0,
+      "start": 700.0,
       "steps": [
         {
           "id": "ai",
@@ -716,15 +743,15 @@
             "Read the answer or the draft.",
             "Confirm only when the details are correct."
           ],
-          "start": 644.0,
-          "end": 667.0
+          "start": 700.0,
+          "end": 723.0
         }
       ]
     },
     {
       "title": "Help and support",
       "summary": "Notifications, queries, tickets, audit and your account.",
-      "start": 667.0,
+      "start": 723.0,
       "steps": [
         {
           "id": "notifications",
@@ -740,8 +767,8 @@
             "Open Notifications to see all of them.",
             "Owners and administrators can write a title and message and press Post notice."
           ],
-          "start": 667.0,
-          "end": 682.0
+          "start": 723.0,
+          "end": 738.0
         },
         {
           "id": "queries",
@@ -758,8 +785,8 @@
             "Read replies in the same conversation and answer if needed.",
             "Press Close query once your question is answered."
           ],
-          "start": 682.0,
-          "end": 706.0
+          "start": 738.0,
+          "end": 762.0
         },
         {
           "id": "tickets",
@@ -775,8 +802,8 @@
             "Click a ticket to read the overview and comments.",
             "Add a comment and press Send if the team needs more information."
           ],
-          "start": 706.0,
-          "end": 722.0
+          "start": 762.0,
+          "end": 778.0
         },
         {
           "id": "audit",
@@ -791,8 +818,8 @@
             "Open Admin, then Audit Events.",
             "Filter by date, person or type of change."
           ],
-          "start": 722.0,
-          "end": 734.0
+          "start": 778.0,
+          "end": 790.0
         },
         {
           "id": "account",
@@ -807,8 +834,8 @@
             "Open My Workspace, then My Account.",
             "Update your details and save."
           ],
-          "start": 734.0,
-          "end": 748.0
+          "start": 790.0,
+          "end": 804.0
         },
         {
           "id": "thanks",
@@ -824,8 +851,8 @@
             "Thank you for choosing Tenali."
           ],
           "how": [],
-          "start": 748.0,
-          "end": 763.0
+          "start": 804.0,
+          "end": 819.0
         }
       ]
     }

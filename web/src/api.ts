@@ -1,4 +1,7 @@
 import type {
+  SimpleReturnableSale,
+  SimpleSaleReturn,
+  SpendingSummary,
   CancellationResult,
   RefundSettlement,
   RefundSettleInput,
@@ -594,6 +597,14 @@ export const api = {
     const query = params.toString();
     return request<AccountTransactionListResponse>(`/accounts/business-payments${query ? `?${query}` : ""}`);
   },
+  spendingSummary: (fromDate: string, toDate: string) =>
+    request<SpendingSummary>(`/accounts/business-payments/summary?from_date=${fromDate}&to_date=${toDate}`),
+  simpleReturnableSales: (search?: string) =>
+    request<SimpleReturnableSale[]>(`/billing/sale-returns/returnable${search ? `?search=${encodeURIComponent(search)}` : ""}`),
+  simpleSaleReturns: () => request<{ books_on: boolean; items: SimpleSaleReturn[] }>("/billing/sale-returns"),
+  createSimpleSaleReturn: (payload: { request_key: string; invoice_id: string; lines: Array<{ line: number; quantity: string }>;
+    refund_account_id: string; reason: string }) =>
+    request<{ id: string; total: string; replayed: boolean }>("/billing/sale-returns", { method: "POST", body: JSON.stringify(payload) }),
   async receivables(filters?: { status?: string; open_only?: boolean; page_size?: number; cursor?: string | null }) {
     const params = new URLSearchParams();
     if (filters?.status) params.set("status", filters.status);

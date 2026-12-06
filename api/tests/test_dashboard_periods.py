@@ -39,6 +39,8 @@ class DashboardDatabase:
             return Result({"invoices": 1, "total": Decimal("100.00")})
         if "jsonb_array_elements(i.document_data" in sql:
             return Result([])
+        if "from sale_returns" in sql:
+            return Result({"returns": 1, "total": Decimal("10.00")})
         if "from account_transactions" in sql:
             return Result({"entries": 2, "outflow": Decimal("50.00"), "inflow": Decimal("80.00")})
         raise AssertionError(f"Unexpected query: {sql}")
@@ -65,7 +67,10 @@ class DashboardPeriodTests(unittest.TestCase):
         self.assertEqual(summary["to_date"], date(2024, 2, 29))
         self.assertIsNone(summary["outflow"])
         self.assertIsNone(summary["cash_flow"])
-        self.assertEqual(len(db.queries), 2)
+        self.assertEqual(len(db.queries), 3)
+        self.assertEqual(summary["sales"]["gross_total"], Decimal("100.00"))
+        self.assertEqual(summary["sales"]["returns_total"], Decimal("10.00"))
+        self.assertEqual(summary["sales"]["total"], Decimal("90.00"))
 
     def test_invalid_periods_are_rejected(self):
         service = DashboardService(DashboardDatabase([]))

@@ -733,6 +733,43 @@ class BillingService:
         ).scalar_one_or_none()
         company_state = (str(company_gst)[:2] if company_gst else "")
 
+        filters = {
+            "company_id": resolved_company_id,
+            "from_date": from_value,
+            "to_date": to_value,
+            "store_id": store_id,
+            "permitted": permitted,
+            "collection_status": status,
+        }
+        # Goods taken back after a paid sale are credit notes: they reduce sales and GST in the period of the return.
+        credit_notes = [] if status not in (None, "SETTLED") else self.db.execute(
+            text(
+                """
+                select i.invoice_number, r.return_date, p.legal_name as customer_name, i.customer_gst,
+                    r.subtotal, r.gst_total, r.total, r.reason, i.document_data
+                from (
+                    select company_id, invoice_id, return_date, total, reason,
+                        subtotal, gst_total
+                    from product_sale_returns
+                    union all
+                    select s.company_id, s.invoice_id, s.return_date, s.total, s.reason,
+                        s.total - round(s.total * coalesce(inv.gst_total, 0) / nullif(inv.total, 0), 2),
+                        round(s.total * coalesce(inv.gst_total, 0) / nullif(inv.total, 0), 2)
+                    from sale_returns s join invoices inv on inv.id = s.invoice_id and inv.company_id = s.company_id
+                ) r
+                join invoices i on i.id = r.invoice_id and i.company_id = r.company_id
+                join parties p on p.id = i.customer_party_id
+                where r.company_id = :company_id
+                  and (cast(:from_date as date) is null or r.return_date >= cast(:from_date as date))
+                  and (cast(:to_date as date) is null or r.return_date <= cast(:to_date as date))
+                  and (cast(:store_id as uuid) is null or i.store_id = cast(:store_id as uuid))
+                  and (cast(:permitted as uuid[]) is null or i.store_id = any(cast(:permitted as uuid[])))
+                order by r.return_date asc, i.invoice_number asc
+                """
+            ),
+            {key: value for key, value in filters.items() if key != "collection_status"},
+        ).mappings().all()
+
         rows = self.db.execute(
             text(
                 """
@@ -758,14 +795,7 @@ class BillingService:
                 order by i.invoice_date asc, i.invoice_number asc
                 """
             ),
-            {
-                "company_id": resolved_company_id,
-                "from_date": from_value,
-                "to_date": to_value,
-                "store_id": store_id,
-                "permitted": permitted,
-                "collection_status": status,
-            },
+            filters,
         ).mappings().all()
 
         output = StringIO()
@@ -790,7 +820,29 @@ class BillingService:
             ]
         )
 
+        zero = Decimal("0.00")
+
+        def supply_split(snapshot, customer_gst: str, gst_total: Decimal):
+            customer_state = customer_gst[:2] if customer_gst else ""
+            seller_state = str(snapshot.get("seller", {}).get("gst_number") or company_gst or "")[:2]
+            supply_state = str(snapshot.get("place_of_supply") or customer_state)[:2]
+            interstate = snapshot.get("interstate")
+            is_intra = (not interstate if isinstance(interstate, bool)
+                        else bool(seller_state and supply_state and seller_state == supply_state))
+            if is_intra:
+                cgst = (gst_total / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                return cgst, (gst_total - cgst).quantize(Decimal("0.01")), zero, "INTRA_STATE"
+            return zero, zero, gst_total.quantize(Decimal("0.01")), "INTER_STATE_OR_UNKNOWN"
+
         for row in rows:
+            if row["status"] == "CANCELLED":
+                # Keep the number so the invoice series has no gaps, but a cancelled bill carries no value or tax.
+                writer.writerow([
+                    row["invoice_number"], row["invoice_date"], row["customer_name"], row["customer_gst"] or "",
+                    zero, zero, zero, zero, zero, zero, zero, row["collection_status"], row["reference"] or "",
+                    "CANCELLED", row["status"], row["cancelled_at"] or "",
+                ])
+                continue
             gst_total = Decimal(str(row["gst_total"] or 0))
             customer_gst = str(row["customer_gst"] or "")
             customer_state = customer_gst[:2] if customer_gst else ""
@@ -835,5 +887,15 @@ class BillingService:
                     row["status"],row["cancelled_at"] or "",
                 ]
             )
+
+        for note in credit_notes:
+            gst_total = Decimal(str(note["gst_total"] or 0)).quantize(Decimal("0.01"))
+            cgst, sgst, igst, supply_type = supply_split(note["document_data"] or {}, str(note["customer_gst"] or ""), gst_total)
+            total = Decimal(str(note["total"] or 0)).quantize(Decimal("0.01"))
+            writer.writerow([
+                note["invoice_number"], note["return_date"], note["customer_name"], note["customer_gst"] or "",
+                -Decimal(str(note["subtotal"] or 0)).quantize(Decimal("0.01")), -gst_total, -cgst, -sgst, -igst,
+                -total, -total, "REFUNDED", f"Return: {note['reason'] or ''}".strip(), supply_type, "CREDIT_NOTE", "",
+            ])
 
         return output.getvalue()

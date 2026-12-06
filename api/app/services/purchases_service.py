@@ -392,8 +392,8 @@ class PurchasesService:
             resolve_product_lines(self.db, resolved_company_id, preview.lines, str(payload.vendor_party_id),
                                   allow_drafts=True, persist_hsn=False)
             MastersService(self.db).apply_hsn_rates(preview.lines, resolved_company_id)
-            from app.services.commerce_stock import purchase_line_totals
-            purchase_line_totals(preview)
+            from app.services.commerce_stock import purchase_line_totals, supplier_has_gstin
+            purchase_line_totals(preview, supplier_has_gstin(self.db, resolved_company_id, payload.vendor_party_id))
             preview_total = document_total(preview.subtotal, preview.gst_total, preview.total)
             self._reject_duplicate(resolved_company_id, str(payload.vendor_party_id), payload.bill_number, preview_total, purchase_date)
 
@@ -403,8 +403,11 @@ class PurchasesService:
                 create_draft_products(self.db,resolved_company_id,payload.lines,str(payload.vendor_party_id),new_product_selling_prices)
                 resolve_product_lines(self.db,resolved_company_id,payload.lines,str(payload.vendor_party_id),allow_drafts=True)
                 MastersService(self.db).apply_hsn_rates(payload.lines, resolved_company_id)
-                from app.services.commerce_stock import purchase_line_totals
-                line_items = purchase_line_totals(payload)
+                from app.services.commerce_stock import purchase_line_totals, supplier_has_gstin
+                line_items = purchase_line_totals(
+                    payload, supplier_has_gstin(self.db, resolved_company_id, payload.vendor_party_id))
+                if payload.gst_total == 0 and any("gst_in_cost" in item for item in line_items):
+                    payload.gst_review = None
 
             if payload.subtotal < 0 or payload.gst_total < 0:
                 raise HTTPException(status_code=422, detail="subtotal and gst_total must be non-negative")

@@ -102,6 +102,7 @@ type StoreClosePreview = {
   store_purchases?: Array<{ id: string; voucher_number: string | null; bill_number: string | null; total: string; vendor_name: string | null; in_books: boolean; requested: boolean }>;
   store_purchases_total?: string;
   store_accounts?: Array<{ id: string; nickname: string; channel: string | null; money_in: string; money_out: string; net: string }>;
+  before_books?: { invoices: number; payments: number };
 };
 
 function parseOpeningCsv(csv: string, accounts: LedgerAccount[]): DraftLine[] {
@@ -1129,6 +1130,9 @@ export function GeneralLedgerPage({ view = "all" }: { view?: LedgerView } = {}) 
               <tr><th>Money received from customers</th><td>{closePreview.totals.receipts} ({closePreview.payment_count} payments)</td></tr>
               <tr><th>Store expenses paid</th><td>{closePreview.store_expenses_total ?? "0.00"} ({closePreview.store_expenses?.length || 0} entries)</td></tr>
               <tr><th>Purchases received at this store</th><td>{closePreview.store_purchases_total ?? "0.00"} ({closePreview.store_purchases?.length || 0} bills)</td></tr>
+              {closePreview.before_books && (closePreview.before_books.invoices || closePreview.before_books.payments) ? <tr>
+                <th>Before your books started</th><td>{closePreview.before_books.invoices} bills and {closePreview.before_books.payments} payments
+                  {" "}were made before the books started. They are already inside the opening cash, bank and stock carried in, so this close leaves them out.</td></tr> : null}
             </tbody></table></div>
             {closePreview.store_accounts?.length ? <div className="ops-table-wrap"><table className="ops-table">
               <caption>What should be in each of this store's accounts for the day</caption>

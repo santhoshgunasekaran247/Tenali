@@ -32,7 +32,7 @@ export const accountingSections: AccountingSection[] = [
     { path: "/portal/accounting/card-settlements", label: "Card settlements", module: "accounts" },
     { path: "/portal/settlements", label: "Borrowing & lending", module: "settlements" },
     { path: "/portal/settlements/refunds", label: "Refunds", module: "settlements" },
-    { path: "/portal/accounting/returns", label: "Sales returns", module: "accounts", ledger: true },
+    { path: "/portal/accounting/returns", label: "Sales returns", module: "accounts" },
     { path: "/portal/accounting/purchase-returns", label: "Purchase returns", module: "accounts", ledger: true },
     { path: "/portal/accounting/stock-writeoffs", label: "Stock write-offs", module: "accounts", ledger: true },
     { path: "/portal/accounting/store-close", label: "Store close", module: "accounts", ledger: true },
