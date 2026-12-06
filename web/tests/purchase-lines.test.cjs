@@ -180,6 +180,13 @@ function loadModule(file, mocks) {
   return exports;
 }
 
+/** The brand / category search box, driven like the text input it replaced. */
+function lookupField(tree, kind) {
+  const word = kind === "brands" ? /brand/i : /categor/i;
+  const node = find(tree, item => item.type === "SearchSelect" && word.test(item.props.placeholder || ""))[0];
+  return { props: { onChange: event => node.props.onChange(event.target.value, null) } };
+}
+
 function editorHarness(product, api = {}, lookups = { brands: [], categories: [], vendors: [] }) {
   const state = {};
   const hook = (key, initial) => {
@@ -208,7 +215,7 @@ test("typed brand/category names are created on save and retries reuse saved loo
       return payload;
     },
   });
-  const input = (tree, kind) => find(tree, node => node.type === "input" && node.props.list?.endsWith(kind))[0];
+  const input = lookupField;
   input(editor.render(), "brands").props.onChange({ target: { value: "  New brand  " } });
   input(editor.render(), "categories").props.onChange({ target: { value: "New category" } });
   assert.equal(calls.length, 0, "Typing must not create records");
@@ -225,7 +232,7 @@ test("existing brand/category names are matched case-insensitively and may be cl
   const saved = [];
   const editor = editorHarness(undefined, { inventorySaveProduct: async payload => { saved.push(payload); return payload; } },
     { brands: [{ id: "b1", name: "Acme" }], categories: [{ id: "c1", name: "Home" }], vendors: [] });
-  const input = (tree, kind) => find(tree, node => node.type === "input" && node.props.list?.endsWith(kind))[0];
+  const input = lookupField;
   input(editor.render(), "brands").props.onChange({ target: { value: " acme " } });
   input(editor.render(), "categories").props.onChange({ target: { value: "HOME" } });
   await find(editor.render(), node => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
@@ -245,7 +252,7 @@ test("lookup creation errors stop product saving and remain visible", async () =
     inventoryCreateLookup: async () => { throw new Error("Brand access denied"); },
     inventorySaveProduct: async () => { posted = true; },
   });
-  find(editor.render(), node => node.type === "input" && node.props.list?.endsWith("brands"))[0]
+  lookupField(editor.render(), "brands")
     .props.onChange({ target: { value: "New brand" } });
   await find(editor.render(), node => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
   assert.equal(posted, false);
@@ -258,7 +265,7 @@ test("new brand details are passed when the brand is created with the product", 
     inventoryCreateLookup: async (...args) => { calls.push(args); return { id: "b1", name: args[1], code: "brand" }; },
     inventorySaveProduct: async payload => { calls.push(["product", payload.brand_id]); return payload; },
   });
-  find(editor.render(), node => node.type === "input" && node.props.list?.endsWith("brands"))[0]
+  lookupField(editor.render(), "brands")
     .props.onChange({ target: { value: "New brand" } });
   find(editor.render(), node => node.type === "textarea" && node.props.maxLength === 2000)[0]
     .props.onChange({ target: { value: "  Brand details  " } });

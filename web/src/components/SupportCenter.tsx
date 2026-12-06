@@ -22,8 +22,9 @@ export type Ticket = {
   comments?: Array<{ id: string; author_kind: "tenant" | "platform" | "system"; author_name: string; body: string; created_at: string }>;
 };
 type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
-type RequestKind = "enable_books" | "enable_ai" | "remove_books" | "start_from_scratch" | "accounting_only";
-const REQUEST_LABEL: Record<RequestKind, string> = { enable_books: "Switch on the books", enable_ai: "Switch on Tenali AI",
+type RequestKind = "enable_books" | "enable_ai" | "enable_storefront" | "remove_books" | "start_from_scratch" | "accounting_only";
+const ENABLE_FEATURE: Partial<Record<RequestKind, "books" | "ai" | "storefront">> = { enable_books: "books", enable_ai: "ai", enable_storefront: "storefront" };
+const REQUEST_LABEL: Record<RequestKind, string> = { enable_books: "Switch on the books", enable_ai: "Switch on Tenali AI", enable_storefront: "Switch on the online store",
   remove_books: "Remove books only", accounting_only: "Clear accounting, keep setup", start_from_scratch: "Start from scratch" };
 export type Query = {
   id: string; query_number: number; company_id: string; company_name: string; tenant_slug: string; origin: "tenant" | "announcement";
@@ -201,8 +202,8 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
   const handleRequest = (current: Ticket) => {
     const kind = current.request_kind;
     if (!kind) return;
-    if (kind === "enable_books" || kind === "enable_ai") {
-      const key = kind === "enable_books" ? "books" : "ai";
+    const key = ENABLE_FEATURE[kind];
+    if (key) {
       if (!window.confirm(`${REQUEST_LABEL[kind]} for ${current.company_name}?\n\nThe request is resolved and the workspace owners and admins are notified.`)) return;
       void act(async () => {
         const features = await accountRequest<CompanyFeatures>(`/workspaces/${current.company_id}/features`, undefined, "platform");
@@ -227,7 +228,7 @@ export function TicketsPanel({ scope, permissions = [], workspaces = [] }: { sco
     });
   };
   const requestOpen = ticket?.origin === "tenant_request" && ticket.request_kind && (ticket.status === "open" || ticket.status === "in_progress");
-  const enableKind = ticket?.request_kind === "enable_books" || ticket?.request_kind === "enable_ai";
+  const enableKind = Boolean(ticket?.request_kind && ENABLE_FEATURE[ticket.request_kind]);
   const canHandle = enableKind ? can("workspaces.manage") : can("workspaces.request_reset") && can("workspaces.manage");
   const canComment = scope === "platform" ? can("tickets.reply") : ticket?.status !== "closed";
   // The details typed when the ticket was raised are its first comment; show them as the overview.

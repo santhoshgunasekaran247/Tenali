@@ -1,6 +1,7 @@
 """Company setup: open the books (new company) or start them from today (existing company)."""
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -18,6 +19,11 @@ loans_router = APIRouter()
 class StartInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmation: str
+
+
+class ModeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["simple", "books"]
 
 
 class LoanTermsInput(BaseModel):
@@ -70,6 +76,11 @@ def open_books(db: Session = Depends(get_db)):
 def prepare_books(db: Session = Depends(get_db)):
     _steps(db, lambda: books_setup.prepare(db))
     return _steps(db, lambda: books_setup.status(db))
+
+
+@router.post("/choice")
+def choose_mode(payload: ModeInput, db: Session = Depends(get_db)):
+    return _steps(db, lambda: books_setup.choose_mode(db, payload.mode))
 
 
 @router.get("/start-preview")

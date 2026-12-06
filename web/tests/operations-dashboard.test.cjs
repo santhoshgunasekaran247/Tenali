@@ -52,6 +52,7 @@ test("outstanding balances appear first, grouped by scope and linked to follow-u
   const data = {
     receivables: { open: 3, outstanding: 1250, reminders_due: 2, bad_debt: 1 },
     borrowing_outstanding: 25000,
+    lending_outstanding: 4000,
     refunds_pending: { customer_amount: 200, customer_count: 1, vendor_amount: 300, vendor_count: 2 },
   };
   const html = render("month", "", data);
@@ -59,7 +60,8 @@ test("outstanding balances appear first, grouped by scope and linked to follow-u
   assert.ok(html.indexOf("Monthly financial overview") < html.indexOf("Sales orders by channel") || !html.includes("Sales orders by channel"));
   assert.match(html, /Current balances and follow-ups across all dates/);
   assert.match(html, /<h3>Collections<\/h3>/);
-  assert.match(html, /<h3>Borrowing &amp; refunds<\/h3>/);
+  assert.match(html, /<h3>Loans &amp; refunds<\/h3>/);
+  assert.match(html, /Money lent, still to collect<\/span><strong>₹4,000.00/);
   assert.match(html, /Borrowed less repaid/);
   for (const text of ["Open receivables", "Reminders due", "Bad debt cases", "Net borrowing outstanding", "Refunds to pay customers", "Supplier refunds to receive"]) {
     assert.equal(html.split(text).length - 1, 1);
@@ -69,7 +71,7 @@ test("outstanding balances appear first, grouped by scope and linked to follow-u
   assert.match(selected, /selected store/);
   assert.match(selected, /href="\/portal\/receivables\?status=OPEN&amp;store_id=store%201"/);
   assert.match(selected, /href="\/portal\/receivables\?focus=reminders&amp;store_id=store%201"/);
-  assert.doesNotMatch(selected, /Borrowing &amp; refunds/);
+  assert.doesNotMatch(selected, /Loans &amp; refunds/);
   assert.doesNotMatch(render("day"), /Outstanding &amp; follow-up/);
 });
 

@@ -173,6 +173,43 @@ def platform_allowed(db, company: str) -> bool:
     return allowed is not False
 
 
+MODES = ("simple", "books")
+
+
+def mode_choice(db, company: str) -> str | None:
+    return db.execute(text("select mode from company_accounting_mode where company_id=:company"),
+                      {"company": company}).scalar_one_or_none()
+
+
+def record_mode(db, company: str, mode: str, actor) -> None:
+    db.execute(text("""insert into company_accounting_mode(company_id,mode,chosen_by) values(:company,:mode,:actor)
+        on conflict(company_id) do update set mode=excluded.mode,chosen_at=now(),chosen_by=excluded.chosen_by"""),
+               {"company": company, "mode": mode, "actor": str(actor) if actor else None})
+
+
+def choose_mode(db, mode: str) -> dict:
+    """The owner or an admin decides, before the first entry, to keep simple accounting or to use the full books."""
+    if mode not in MODES:
+        raise HTTPException(422, "Choose simple accounting or the full books")
+    context = db.info.get("tenant_context") or {}
+    if context.get("role") not in {"owner", "admin"}:
+        raise HTTPException(403, "Only the workspace owner or an administrator can choose how the accounts are kept")
+    try:
+        company = str(UUID(str(context.get("company_id"))))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(403, "Workspace identity is required") from None
+    if mode == "books" and not (self_serve_enabled() and cash_gl.available()):
+        raise HTTPException(404, "The full books are not offered on this server")
+    row = _company(db, company)
+    if mode == "simple" and row["cash_gl_active"]:
+        raise HTTPException(409, "The books are already on. To stop them, raise a 'stop using the books' request "
+                                 "from Company Setup → First-day setup.")
+    if mode == "books" and not row["cash_gl_active"] and not platform_allowed(db, company):
+        raise HTTPException(403, "The books are not available for this workspace yet. Use Request the books.")
+    record_mode(db, company, mode, context.get("user_id"))
+    return status(db)
+
+
 def prepare(db) -> dict:
     """Before the books open: give the main office its cash drawer, UPI and card accounts so their cash can be entered."""
     company, _ = _identity(db)
@@ -248,9 +285,16 @@ def status(db) -> dict:
         where m.company_id=:company order by p.legal_name,m.side"""), {"company": company}).mappings().all()
     started = row["books_started_at"] is not None
     history = _has_history(db, company)
+    available = self_serve_enabled() and cash_gl.available()
+    allowed = platform_allowed(db, company)
+    choice = "books" if row["cash_gl_active"] else mode_choice(db, company)
     return {
-        "available": self_serve_enabled() and cash_gl.available(),
-        "platform_allowed": platform_allowed(db, company),
+        "available": available,
+        "platform_allowed": allowed,
+        # "simple" (sales, stock, money and expenses only) or "books" (full double-entry accounts); None = not chosen yet.
+        "mode": "books" if row["cash_gl_active"] else "simple",
+        "mode_choice": choice,
+        "needs_choice": choice is None and available and allowed and not started,
         "can_manage": context.get("role") in {"owner", "admin"},
         "books_on": bool(row["cash_gl_active"]),
         "loans_in_books": bool(row["borrowing_gl_active"]),
@@ -275,7 +319,7 @@ def status(db) -> dict:
 
 def open_books(db) -> dict:
     """Step 1 for a company with no history: enrol, create the standard ledgers and link every money account."""
-    company, _ = _identity(db)
+    company, actor = _identity(db)
     row = _company(db, company)
     if row["cash_gl_active"]:
         return {"step": "done"}
@@ -283,6 +327,7 @@ def open_books(db) -> dict:
         raise HTTPException(422, "This company already has sales, purchases, stock or money entries. "
                                  "Use 'Start my books from today' instead, so the balances are carried in.")
     _enrol(db, company)
+    record_mode(db, company, "books", actor)
     ensure_ledgers(db, company)
     _ensure_main_office_accounts(db, company)
     _link_fresh_accounts(db, company)
@@ -494,13 +539,14 @@ def start_books(db, confirmation: str) -> dict:
 
     if confirmation != START_CONFIRMATION:
         raise HTTPException(422, f"Type {START_CONFIRMATION} to start the books")
-    company, _ = _identity(db)
+    company, actor = _identity(db)
     general_ledger.lock_ledger_period(db, company)
     preview = start_preview(db)
     if not preview["can_start"]:
         raise HTTPException(422, " ".join(preview["problems"]))
     today = preview["start_date"]
     _enrol(db, company)
+    record_mode(db, company, "books", actor)
     ledgers = ensure_ledgers(db, company)
     _ensure_main_office_accounts(db, company)
     replaced = {item["id"] for item in preview["money_accounts"] if item["replace"]}

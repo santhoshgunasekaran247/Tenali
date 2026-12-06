@@ -400,6 +400,10 @@ REQUEST_KINDS = {
     "enable_ai": ("Please switch on Tenali AI",
                   "We would like to use Tenali AI to ask questions, read bills and prepare entries for us to approve.",
                   "The Tenali team makes Tenali AI available; then an owner or admin switches it on in Company Setup."),
+    "enable_storefront": ("Please switch on our online store",
+                         "We would like customers to browse our products and order online from our own web address.",
+                         "The Tenali team switches the online store on; then we design it, add our address and payments "
+                         "in Company Setup."),
     "remove_books": ("Please remove our books (keep sales and purchases)",
                      "Stop the books for this workspace. Keep every sale, purchase, payment, stock and customer.",
                      "Two Tenali admins approve it. The books history is removed; the books can be opened again from today."),

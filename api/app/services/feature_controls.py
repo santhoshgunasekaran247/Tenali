@@ -269,7 +269,7 @@ def save_feature(db, company_id, payload: FeatureUpdate, admin_id):
         title, body = f"The Tenali team switched {label} off for your workspace", "Raise a request from Company Setup if you need it back."
     platform_support.notify(db, audience="tenant_admins", company_id=str(company_id), kind="message", title=title, body=body,
                             admin_id=str(admin_id), name="Tenali team")
-    if payload.platform_allowed and payload.feature_key in {"ai", "books"}:
+    if payload.platform_allowed and payload.feature_key in {"ai", "books", "storefront"}:
         platform_support.resolve_requests(db, company_id, f"enable_{payload.feature_key}",
                                           f"{label} is now available for this workspace. {next_step}", admin_id=str(admin_id))
     db.commit()

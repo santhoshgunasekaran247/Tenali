@@ -114,10 +114,11 @@ export function OperationsDashboard() {
             </div>
           </article> : null}
           {data.borrowing_outstanding !== null || data.refunds_pending ? <article className="dashboard-panel dashboard-follow-up-group">
-            <h3>Borrowing &amp; refunds</h3>
+            <h3>Loans &amp; refunds</h3>
             <p className="dashboard-caption">Workspace-wide, across all dates.</p>
             <div className="dashboard-follow-up-grid">
               {data.borrowing_outstanding !== null ? <Link className="dashboard-follow-up-card" to="/portal/settlements"><span>Net borrowing outstanding</span><strong>{money(data.borrowing_outstanding)}</strong><small>Borrowed less repaid</small></Link> : null}
+              {data.lending_outstanding ? <Link className="dashboard-follow-up-card" to="/portal/settlements"><span>Money lent, still to collect</span><strong>{money(data.lending_outstanding)}</strong><small>Lent less collected</small></Link> : null}
               {data.refunds_pending ? <><Link className="dashboard-follow-up-card" to="/portal/settlements/refunds"><span>Refunds to pay customers</span><strong>{money(data.refunds_pending.customer_amount)}</strong><small>{quantity(data.refunds_pending.customer_count)} awaiting settlement</small></Link><Link className="dashboard-follow-up-card" to="/portal/settlements/refunds"><span>Supplier refunds to receive</span><strong>{money(data.refunds_pending.vendor_amount)}</strong><small>{quantity(data.refunds_pending.vendor_count)} awaiting settlement</small></Link></> : null}
             </div>
           </article> : null}

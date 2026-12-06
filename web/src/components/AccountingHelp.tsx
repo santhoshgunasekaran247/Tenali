@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../features/auth";
-import { generalLedgerEnabled } from "../features/generalLedger";
+import { useBooksMode } from "../features/booksMode";
 import { canSeePortalEntry } from "../features/portalNavigation";
 import "../styles/accounting.css";
 
@@ -56,6 +56,7 @@ export const accountingScreens: AccountingScreen[] = accountingSections.flatMap(
 
 export function AccountingTabs() {
   const { user } = useAuth();
+  const { ledgerScreens } = useBooksMode();
   const navRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   useEffect(() => {
@@ -67,7 +68,7 @@ export function AccountingTabs() {
   }, [pathname]);
   return <nav ref={navRef} className="acct-tabs acct-tab-groups" aria-label="Accounting screens">
     {accountingSections.map(section => {
-      const screens = section.screens.filter(screen => user ? canSeePortalEntry(user, screen) : !screen.ledger || generalLedgerEnabled());
+      const screens = section.screens.filter(screen => user ? canSeePortalEntry(user, screen) : !screen.ledger || ledgerScreens);
       return screens.length ? <div key={section.title} className="acct-tab-group">
         <span className="acct-tab-group-title">{section.title}<small>{section.hint}</small></span>
         <div className="acct-tab-row">{screens.map(screen =>
@@ -78,10 +79,51 @@ export function AccountingTabs() {
   </nav>;
 }
 
+const SIMPLE_COVERS = "sales, purchases, stock, money in and out, expenses, customer dues and loans";
+const BOOKS_ADD = "profit & loss, balance sheet, GST and day-end closing";
+
+/** One line that says which way the accounts are kept here, so nobody wonders why a ledger screen is missing. */
+export function AccountingModeBanner() {
+  const { user } = useAuth();
+  const { status, booksOn } = useBooksMode();
+  const manager = user?.role === "owner" || user?.role === "admin";
+  if (!status) return null;
+  if (booksOn) {
+    return <p className="acct-mode acct-mode-books" role="note">
+      <strong>Full books (ledgers) on</strong>
+      <span>Every entry is also written in your ledgers{status.started_from ? ` since ${status.started_from}` : ""}, so {BOOKS_ADD} are ready.</span>
+    </p>;
+  }
+  return <p className="acct-mode acct-mode-simple" role="note">
+    <strong>Simple accounting</strong>
+    <span>You keep {SIMPLE_COVERS}. {BOOKS_ADD[0].toUpperCase() + BOOKS_ADD.slice(1)} are part of the full books.</span>
+    {manager ? <Link className="acct-mode-link" to="/portal/setup">{status.platform_allowed === false ? "About the full books" : "Turn on full books"}</Link> : null}
+  </p>;
+}
+
+/** Shown instead of a ledger-only screen while the workspace uses simple accounting. */
+export function LedgerScreenOff({ label }: { label: string }) {
+  const { user } = useAuth();
+  const manager = user?.role === "owner" || user?.role === "admin";
+  return <section className="ops-page acct-ledger-off" role="status">
+    <h1>{label} is part of the full books</h1>
+    <p>This workspace uses <strong>simple accounting</strong>: you record {SIMPLE_COVERS}, and every screen for those works as usual.</p>
+    <p>{label} needs the full books (ledgers), where every entry is also written as a double entry so that {BOOKS_ADD} can be prepared here.</p>
+    <p>{manager
+      ? <>To use it, turn on the full books in <Link to="/portal/setup">First-day setup</Link>.</>
+      : <>Ask the owner or an administrator if your business needs the full books.</>}</p>
+  </section>;
+}
+
 /** Shows the accounting tabs once, above whichever accounting screen is open. */
 export function AccountingLayout() {
+  const { pathname } = useLocation();
+  const { status, ledgerScreens } = useBooksMode();
+  const path = pathname.replace(/\/+$/, "").replace(/^\/c\/[^/]+/, "");
+  const screen = accountingScreens.find(item => item.path === path);
+  const off = Boolean(screen?.ledger && status && !ledgerScreens);
   return <>
-    <div className="acct-topbar"><AccountingTabs /></div>
-    <Outlet />
+    <div className="acct-topbar"><AccountingTabs /><AccountingModeBanner /></div>
+    {off && screen ? <LedgerScreenOff label={screen.label} /> : <Outlet />}
   </>;
 }

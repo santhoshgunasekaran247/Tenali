@@ -4,7 +4,7 @@ import { Send } from "lucide-react";
 import { supportRequest, type Ticket } from "./SupportCenter";
 import { FloatingAlert } from "./Notifications";
 
-export type RequestKind = "enable_books" | "enable_ai" | "remove_books" | "start_from_scratch" | "accounting_only";
+export type RequestKind = "enable_books" | "enable_ai" | "enable_storefront" | "remove_books" | "start_from_scratch" | "accounting_only";
 export type OpenRequest = { id: string; ticket_number: number; request_kind: RequestKind; status: string; created_at: string; created_by_name: string };
 
 export const BOOKS_BENEFITS = [
@@ -15,11 +15,24 @@ export const BOOKS_BENEFITS = [
   "Bank, UPI, card and cash all agree with the books, so mistakes and missing money show up quickly.",
   "Reports your accountant, bank or investor understand: trial balance, profit and loss, balance sheet.",
 ];
+export const SIMPLE_ACCOUNTING_COVERS = [
+  "Sales bills and quotations, purchases and supplier bills, with GST on every bill.",
+  "Stock in every shop and warehouse, moving in and out with each sale and purchase.",
+  "Money in and out of each cash drawer, UPI, card machine and bank account, with their balances.",
+  "Expenses (rent, salary, electricity…), money customers owe you, money you owe suppliers, and loans with interest.",
+  "Reports to hand to your accountant: sales, purchases, GST registers, expenses and stock.",
+];
 export const AI_BENEFITS = [
   "Ask questions in plain words: \"What did we sell this week?\", \"Who owes us money?\"",
   "Photograph a supplier bill and Tenali AI fills in the purchase for you to check.",
   "Speak or type an entry and AI prepares it as a draft; nothing is saved until you approve it.",
   "Saves typing time every day and helps new staff use Tenali without training.",
+];
+export const STOREFRONT_BENEFITS = [
+  "Your own shop on the internet, at your own web address, open day and night.",
+  "Customers see the same products, prices and stock you keep in Tenali, so there is nothing to type twice.",
+  "Online orders, UPI/card payments (Razorpay), cash on delivery, delivery charges and store pickup are all built in.",
+  "Every online order becomes a sale here, with its stock and money recorded like a shop sale.",
 ];
 
 /** What each request asks for, shown before the owner or admin confirms it. */
@@ -28,6 +41,8 @@ export const REQUEST_TEXT: Record<RequestKind, { button: string; confirm: string
     confirm: "Ask the Tenali team to switch on the books (accounting) for this workspace?\n\nA request ticket is raised. When the Tenali team allows it, you open the books in First-day setup." },
   enable_ai: { button: "Request Tenali AI",
     confirm: "Ask the Tenali team to switch on Tenali AI for this workspace?\n\nA request ticket is raised. When the Tenali team allows it, you can switch AI on here." },
+  enable_storefront: { button: "Request the online store",
+    confirm: "Ask the Tenali team to switch on the online store for this workspace?\n\nA request ticket is raised. When the Tenali team allows it, you design the store and set up payments and delivery in Company Setup." },
   remove_books: { button: "Request: stop using the books",
     confirm: "Ask the Tenali team to REMOVE THE BOOKS?\n\nKept: every sale, purchase, payment, stock, money account, customer and supplier.\nRemoved: all ledgers, vouchers, opening balances, day-end closings and accounting reports.\n\nYou can open the books again later, starting from that day. Two Tenali admins must approve before anything changes." },
   accounting_only: { button: "Request: clear accounting, keep setup",

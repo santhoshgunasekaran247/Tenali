@@ -116,6 +116,7 @@ export type OperationsDashboard = {
   cash_flow: { inflow: number; outflow: number; net: number } | null;
   receivables: { open: number; outstanding?: number; bad_debt: number; reminders_due: number } | null;
   borrowing_outstanding: number | null;
+  lending_outstanding?: number | null;
   refunds_pending?: RefundSummary | null;
 };
 export type RefundSummary = { customer_count: number; customer_amount: number; vendor_count: number; vendor_amount: number };
@@ -695,6 +696,12 @@ export type BooksStatus = {
   platform_allowed?: boolean;
   can_manage: boolean;
   books_on: boolean;
+  /** "simple" = sales, stock, money and expenses only; "books" = full double-entry ledgers. */
+  mode?: "simple" | "books";
+  /** What the owner chose before the first entry; null until they choose. */
+  mode_choice?: "simple" | "books" | null;
+  /** True until an owner/admin chooses between simple accounting and the full books. */
+  needs_choice?: boolean;
   loans_in_books: boolean;
   opened_from_setup: boolean;
   started_from: string | null;

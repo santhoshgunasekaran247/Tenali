@@ -71,3 +71,14 @@
 }
 .auditor-pack select { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--line, #cfd5de); border-radius: 8px; background: #fff; font: inherit; }
 .auditor-pack .reports-actions-row { margin-top: 12px; }
+/* Simple accounting vs full books: one line under the accounting tabs, and the panel shown instead of a ledger-only screen. */
+.acct-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; margin: 0.5rem 0 0; padding: 0.5rem 0.85rem;
+  border: 1px solid var(--line, #d8dee6); border-radius: 10px; background: var(--surface, #fff); font-size: 0.88rem; color: var(--muted, #5b6472); }
+.acct-mode strong { color: var(--ink, #1d2733); padding: 0.1rem 0.6rem; border-radius: 999px; font-size: 0.8rem; }
+.acct-mode-simple strong { background: #eef4fb; color: var(--brand, #1f4e79); }
+.acct-mode-books strong { background: #e8f5ee; color: #1d6b43; }
+.acct-mode span { flex: 1 1 22rem; }
+.acct-mode-link { margin-left: auto; font-weight: 600; color: var(--brand, #1f4e79); white-space: nowrap; }
+.acct-ledger-off { max-width: 46rem; }
+.acct-ledger-off h1 { margin-bottom: 0.75rem; }
+.acct-ledger-off p { line-height: 1.55; }

@@ -1,5 +1,5 @@
 import type { Identity } from "./auth";
-import { generalLedgerEnabled } from "./generalLedger";
+import { ledgerScreensOn } from "./booksMode";
 
 type PortalGroup = "Operations" | "Accounting" | "Admin" | "My Workspace";
 type PortalEntry = { label: string; path: string; key?: string; module?: string; admin?: boolean; group?: PortalGroup; ledger?: boolean; section?: string };
@@ -71,7 +71,8 @@ export function can(user: Identity | null | undefined, key: string, operation: P
 
 export function canSeePortalEntry(user: Identity, entry: { key?: string; path?: string; module?: string; admin?: boolean; ledger?: boolean }) {
   const admin = isAdmin(user);
-  if (entry.ledger && !generalLedgerEnabled()) return false;
+  // Ledger-only screens appear when this workspace keeps full books; simple accounting does not show them.
+  if (entry.ledger && !ledgerScreensOn()) return false;
   if (entry.admin && !admin) return false;
   if (admin) return true;
   const key = entry.key ?? (entry.path ? portalEntries.find(item => item.path === entry.path)?.key : undefined);

@@ -98,6 +98,7 @@ function harness(options = {}) {
     "../components/ExperimentalExpenseLedger": { ExperimentalExpenseLedger: expenseComponent },
     "../features/drafts": { useDraftState: (_key, initial) => react.useState(initial) },
     "../features/auth": { useAuth: () => ({ user: { role: options.role || "admin" } }) },
+    "../features/booksMode": { useBooksMode: () => ({ booksOn: !!cashPosting.status?.active, ledgerScreens: !!cashPosting.status?.active }) },
     "../features/deletions": { canDeleteTransactions: () => true },
     "../components/PaginatedTableBody": { PaginatedTableBody: () => null },
     "../components/CursorPagination": { CursorPagination: () => null },

@@ -8,6 +8,7 @@ import { WorkflowGuide } from "../components/WorkflowGuide";
 import { PortalNavigation, TenaliLauncher } from "../components/PortalNavigation";
 import { can, canSeePortalEntry, entryForPath } from "./portalNavigation";
 import { applyHomeStore } from "./homeStore";
+import { BooksChoiceGate, useLoadBooksStatus } from "../components/BooksChoiceGate";
 
 export type Workspace={company_id:string;company_name:string;tenant_slug:string;role:'owner'|'admin'|'accountant'|'staff'|'viewer'};
 export type Permission={view:boolean;create:boolean;update:boolean;delete:boolean};
@@ -96,6 +97,7 @@ export function TenantRedirect({to}:{to:string}){
 
 export function RequireWorkspace(){
   const auth=useAuth();const location=useLocation();
+  useLoadBooksStatus(auth.loading?null:auth.user);
   if(auth.loading)return <main className="loading">Loading workspace...</main>;
   if(!auth.user)return <Navigate to="/login" replace state={{next:location.pathname+location.search}}/>;
   if(!auth.storefront&&!tenantBase()&&location.pathname!=="/portal/new-workspace")return <TenantRedirect to={`/c/${auth.user.tenant_slug}${location.pathname}${location.search}`}/>;
@@ -106,7 +108,7 @@ export function RequireWorkspace(){
     <div className="portal-content">{access.blocked
       ? <section className="ops-page" role="alert"><h1>You don't have access to {access.label}</h1>
           <p className="ops-copy-note">Your role ({auth.user.role_name || auth.user.role}) does not include this screen. Ask an administrator to give your role access in Users &amp; Roles.</p></section>
-      : <>{access.readOnly ? <p className="ops-copy-note perm-readonly" role="status">You can look at {access.label} but not change anything here. Ask an administrator if you need to make changes.</p> : null}<Outlet/></>}</div></div>
+      : <>{access.readOnly ? <p className="ops-copy-note perm-readonly" role="status">You can look at {access.label} but not change anything here. Ask an administrator if you need to make changes.</p> : null}<BooksChoiceGate user={auth.user}><Outlet/></BooksChoiceGate></>}</div></div>
     {location.pathname !== "/portal/ai" ? <TenaliLauncher/> : null}</>;
 }
 

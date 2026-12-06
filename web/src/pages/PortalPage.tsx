@@ -6,6 +6,7 @@ import { portalEntries, visiblePortalEntries } from "../features/portalNavigatio
 import { generalLedgerEnabled } from "../features/generalLedger";
 import { indiaDateKey, workflowScope } from "../features/workflowDates";
 import { setupComplete, setupStepsDone } from "../features/setupProgress";
+import { useBooksMode } from "../features/booksMode";
 
 type PortalLink = {
   label: string;
@@ -22,7 +23,7 @@ type WorkflowSection = {
 
 const GROUP_TEXT = {
   Operations: { title: "Operations", note: "What happens in the shop: selling, buying, stock, customers and suppliers" },
-  Accounting: { title: "Accounting", note: "Where the money is and what it was for: cash, bank, expenses, loans, ledgers and reports" },
+  Accounting: { title: "Accounting", note: "Where the money is and what it was for: cash, bank, expenses, loans and reports" },
   Admin: { title: "Admin & Setup", note: "Company, shops, users, storefront and controls" },
 } as const;
 
@@ -131,6 +132,7 @@ function LinkTile({ item }: { item: PortalLink }) {
 
 export function PortalPage() {
   const auth=useAuth();
+  const { booksOn } = useBooksMode();
   const showAdminMaintenance=auth.user?.role==='owner'||auth.user?.role==='admin';
   const visible = auth.user ? visiblePortalEntries(auth.user) : [];
   const canAccess = (path?: string) => {
@@ -141,7 +143,7 @@ export function PortalPage() {
   useEffect(() => {
     if (!showAdminMaintenance) return;
     Promise.all([api.company(), api.stores(true), api.booksStatus()])
-      .then(([company, stores, books]) => setSetupPending(!setupComplete(setupStepsDone(company, stores.items, books))))
+      .then(([company, stores, books]) => setSetupPending(!setupComplete(setupStepsDone(company, stores.items, books), books)))
       .catch(() => setSetupPending(false));
   }, [showAdminMaintenance]);
   const [day, setDay] = useState(indiaDateKey);
@@ -188,7 +190,7 @@ export function PortalPage() {
         <h1>Operations Portal</h1>
         <p>
           Your business, in one place. <strong>Operations</strong> is the shop floor — selling, buying and stock.{" "}
-          <strong>Accounting</strong> is the money side — cash, bank, expenses, loans and the books. Each has its own dashboard.
+          <strong>Accounting</strong> is the money side — cash, bank, expenses, loans{booksOn ? " and the books (ledgers)" : ""}. Each has its own dashboard.
         </p>
       </section>
 
@@ -196,7 +198,7 @@ export function PortalPage() {
         <article className="portal-group-card">
           <div className="portal-group-head">
             <h2>Finish setting up your company</h2>
-            <span>Business details, shops, the books, bank accounts, owner's money and loans — one step at a time, with plain explanations.</span>
+            <span>Business details, shops, products and contacts, bank accounts, owner's money and loans{booksOn ? ", opening the books" : ""} — one step at a time, with plain explanations.</span>
           </div>
           <Link className="btn" to="/portal/company?tab=first-day">Open First-day setup</Link>
         </article>
@@ -213,7 +215,7 @@ export function PortalPage() {
         {visible.some(entry => entry.group === "Accounting") ? <article className="portal-group-card">
           <div className="portal-group-head">
             <h2>Accounting Dashboard</h2>
-            <span>Money in hand and bank, what customers owe, what we owe, profit</span>
+            <span>Money in hand and bank, what customers owe, what we owe{booksOn ? ", profit" : ""}</span>
           </div>
           <Link className="btn" to={generalLedgerEnabled() && visible.some(entry => entry.path === "/portal/accounting")
             ? "/portal/accounting" : "/portal/accounting/guide"}>Open Accounting Dashboard</Link>
@@ -280,7 +282,7 @@ export function PortalPage() {
           return <article className="portal-group-card" key={group}>
             <div className="portal-group-head">
               <h2>{GROUP_TEXT[group].title}</h2>
-              <span>{GROUP_TEXT[group].note}</span>
+              <span>{group === "Accounting" && booksOn ? "Where the money is and what it was for: cash, bank, expenses, loans, ledgers and reports" : GROUP_TEXT[group].note}</span>
             </div>
             <div className="portal-grid">
               {items.map(item => <LinkTile key={item.path} item={{ label: item.label, path: item.path, status: "live" }} />)}

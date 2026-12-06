@@ -23,9 +23,9 @@ export const CASH_BOOKS_ON_NOTE =
   "The books are switched on: every cash, UPI, card and bank account has its own ledger, and every sale, " +
   "purchase, expense, transfer and payout is written into the books automatically.";
 export const CASH_BOOKS_OFF_NOTE =
-  "Switching the books on can only be done for a brand-new company, before any sale, purchase, stock or " +
-  "money entry is made, and it cannot be switched off later. Until then this page only tracks money; " +
-  "nothing appears in the ledgers or reports.";
+  "Simple accounting: to move money between two of your accounts (for example cash drawer to bank), choose both From " +
+  "and To. For money coming in or going out from outside, choose one account and say what it was for. Balances, money " +
+  "in/out and the reports are kept here; no ledgers are written. The owner can turn on the full books in First-day setup.";
 
 export async function cashLedgerRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await tenantFetch(`/api/accounts/cash-gl${path}`, {

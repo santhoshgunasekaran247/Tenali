@@ -6,6 +6,7 @@ import { Download, Save, Trash2, Upload } from "lucide-react";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { TransactionDeletionPanel } from "../components/TransactionDeletionPanel";
 import { TenantAISettings } from "../components/TenantAISettings";
+import { BenefitList, RequestButton, STOREFRONT_BENEFITS, useOpenRequests } from "../components/TenantRequests";
 import { FirstDaySetup } from "./SetupWizardPage";
 import { useSetupProgress } from "../features/setupProgress";
 import { api } from "../api";
@@ -76,6 +77,7 @@ function AssetInput({ label, value, disabled, onChange, onError, privateAsset = 
 
 export function CompanySetupPage() {
   const progress = useSetupProgress();
+  const requests = useOpenRequests();
   const [params, setParams] = useSearchParams();
   const runAgain = params.get("again") === "1";
   const firstDayAvailable = progress.loaded && (!progress.complete || runAgain);
@@ -211,7 +213,7 @@ export function CompanySetupPage() {
         <h1>Company Setup</h1>
         {firstDayAvailable
           ? <p className="setup-wizard-intro">Setting up for the first time? Start with the <strong>First-day setup</strong> tab — it walks
-            through business details, shops, what the business already has (cash, bank, stock, dues and loans), opening the books, and owner's money, in plain words.</p>
+            through business details, shops, your products and contacts, what the business already has (cash, bank, stock, dues and loans), owner's money and, with full books, opening the books, in plain words.</p>
           : progress.complete
             ? <p className="setup-wizard-intro">First-day setup is complete. Change business details, invoices and the storefront here.
               Bank accounts, opening balances and ledgers are managed in <Link to="/portal/accounting/bank-accounts">Accounting →
@@ -273,7 +275,11 @@ export function CompanySetupPage() {
               <Link className="btn light" to="/portal/storefront-design">Open Storefront Design</Link>
             </div>
             <label id="storefront-visibility" className="ops-toggle company-field-wide"><input type="checkbox" disabled={!company.features?.storefront.platform_allowed} checked={!!company.features?.storefront.platform_allowed && company.storefront_enabled !== false} aria-describedby="storefront-policy-note" onChange={(event) => update({ storefront_enabled: event.target.checked })} />Storefront open to the public</label>
-            {!company.features?.storefront.platform_allowed ? <p className="ops-copy-note company-field-wide" id="storefront-policy-note"><span className="feature-contact-tag">Contact platform</span> Disabled by Tenali Platform. Contact the platform administrator.{company.features?.support_url ? <> <a href={company.features.support_url}>Contact platform administrator</a></> : null}</p> : null}
+            {!company.features?.storefront.platform_allowed ? <div className="company-field-wide feature-request-panel" id="storefront-policy-note">
+              <p className="ops-copy-note"><strong>The online store is not switched on for this workspace yet.</strong> What it does for you:</p>
+              <BenefitList items={STOREFRONT_BENEFITS} />
+              <RequestButton kind="enable_storefront" open={requests.open} onSent={requests.reload} light />
+            </div> : null}
             {company.storefront_enabled === false ? <p className="ops-copy-note company-field-wide">Storefront is off: visitors see an &quot;unavailable&quot; page and cannot browse products, add to cart, check out or send enquiries. Store policies, shopper order tracking and this Operations Portal keep working. Save to apply.</p> : null}
             <label className="company-field-wide">Registered Address<textarea rows={4} maxLength={2000} value={company.address || ""} onChange={(event) => update({ address: event.target.value })} /></label>
             <label className="ops-toggle"><input type="checkbox" checked={company.gst_registered !== false} onChange={(event) => update({ gst_registered: event.target.checked })} />GST registered for sales documents</label>

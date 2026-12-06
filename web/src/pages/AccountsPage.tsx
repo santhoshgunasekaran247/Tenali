@@ -8,6 +8,7 @@ import { testGstCollectionsEnabled } from "../features/generalLedger";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { DeleteTransactionDialog } from "../components/DeleteTransactionDialog";
 import { useAuth } from "../features/auth";
+import { useBooksMode } from "../features/booksMode";
 import { canDeleteTransactions } from "../features/deletions";
 import { accountCashSides, isOwnCashBankAccount } from "../features/accountCashView";
 import { CASH_BOOKS_OFF_NOTE, useCashTransactionStatus, validateCashTransaction } from "../features/cashLedger";
@@ -180,6 +181,7 @@ export function AccountsPage() {
   const [error, setError] = useState<string | null>(null);
   const { user } = useAuth();
   const cashLedger = useCashTransactionStatus(user);
+  const { booksOn, ledgerScreens } = useBooksMode();
   const [counterpartId, setCounterpartId] = useState("");
   const cashAdministrator = user?.role === "owner" || user?.role === "admin";
   const oneSidedTransaction = !!txForm.from_account_id !== !!txForm.to_account_id;
@@ -559,7 +561,7 @@ export function AccountsPage() {
         <p>
           {!cashLedger.status ? null : cashLedger.status.active
             ? "Everything recorded here is also written into the books (Accounting → Ledgers)."
-            : "These entries track money only; they are not written into the books."}
+            : "Simple accounting: these entries keep each account's balance and money in/out. No ledgers are written."}
         </p>
       </section>
 
@@ -684,7 +686,7 @@ export function AccountsPage() {
                   <th>Nickname</th>
                   <th>Kind</th>
                   <th>Store</th>
-                  <th>Ledger in the books</th>
+                  <th>{booksOn ? "Ledger in the books" : "Pays into"}</th>
                   <th>Holder</th>
                   <th>Opening</th>
                   <th>Status</th>
@@ -708,7 +710,7 @@ export function AccountsPage() {
                       <td>{account.store_name || (account.party_id ? "-" : "Company")}</td>
                       <td>{account.ledger_name
                         ? `${account.ledger_name} (${ledgerGroupLabel(account.ledger_group)})`
-                        : account.party_id ? "Belongs to a person" : "Not linked yet"}
+                        : account.party_id ? "Belongs to a person" : booksOn ? "Not linked yet" : channelOf(account) === "upi" ? "" : "—"}
                         {channelOf(account) === "upi" && !account.party_id && account.is_active ? <label className="ops-copy-note">
                           <br />UPI money goes into{" "}
                           <select aria-label={`Bank for ${account.nickname}`} value={account.deposits_into_account_id || ""}
@@ -1162,7 +1164,7 @@ export function AccountsPage() {
                 money out as separate columns.
               </>
             )}
-            {" "}For the full ledger of an account, open Accounting → Ledgers.
+            {ledgerScreens ? " For the full ledger of an account, open Accounting → Ledgers." : ""}
           </p>
           <div className="ops-table-wrap">
             <table className="ops-table">

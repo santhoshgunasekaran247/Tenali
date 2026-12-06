@@ -16,7 +16,7 @@ function load(file, overrides) {
     exports, URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} },
     document: { createElement: () => ({ click() {} }) }, setTimeout: fn => fn(),
     crypto: { randomUUID: () => "upload-reference" }, window: { confirm: () => true },
-    require: name => overrides[name] || require(name),
+    require: name => overrides[name] || (name === "./features/booksMode" ? { setBooksStatus() {} } : require(name)),
   });
   return exports;
 }

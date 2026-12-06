@@ -24,9 +24,11 @@ def require_payment_authorized(db, company_id):
     from app.services import cash_gl
 
     company = str(company_id)
-    if not cash_gl.available() or any(os.getenv(flag, "").strip().lower() != "true" for flag in (
-        "TENALI_TEST_PURCHASE_GST_ENABLED", "TENALI_TEST_PURCHASE_GST_PAYMENTS_ENABLED"
-    )):
+    switched_on = all(os.getenv(flag, "").strip().lower() == "true" for flag in (
+        "TENALI_TEST_PURCHASE_GST_ENABLED", "TENALI_TEST_PURCHASE_GST_PAYMENTS_ENABLED"))
+    # A workspace that opened its books from Company setup pays its suppliers like any other; the
+    # database allow-list and authorization function below still decide.
+    if not cash_gl.available() or not (switched_on or books_access.self_serve_company(db, company)):
         raise HTTPException(422, "Payments are unsupported for test GST purchases")
     if str((db.info.get("tenant_context") or {}).get("company_id")) != company:
         raise HTTPException(403, "Test GST purchase payment tenant is not authorized")

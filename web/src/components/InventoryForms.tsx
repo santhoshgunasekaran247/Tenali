@@ -7,6 +7,7 @@ import { PartySelect } from "./PartySelect";
 import { toAssetUrl } from "../features/catalog/utils";
 import { ImageCropEditor } from "./ImageCropEditor";
 import type { HsnMaster, InventoryItemInput, InventoryLookups, InventoryOffer, InventoryOfferInput, InventoryProduct, InventoryProductInput, InventoryVariant } from "../types";
+import { SearchSelect } from "./SearchSelect";
 
 const EMPTY_ITEM: InventoryItemInput = {
   item_name: "", description: "", size: "", colour: "", weight: null, height: null, width: null, length: null,
@@ -219,9 +220,9 @@ export function ProductEditor({ product, variant, variantMode = false, lookups, 
         <small>Tick up to 30 labels. New labels are created when the product is saved. In Storefront Design a label can become a home page section (like “Best seller”) and a menu link.</small>
       </div>:null}
       {!variantMode?<>{([["brands", "brand_id", "Brand"], ["categories", "category_id", "Category"]] as const).map(([kind, field, label]) =>
-        <label key={kind}>{label}<input list={`${draftKey}${kind}`} maxLength={150} value={lookupNames[kind]}
-          placeholder={`Select or type a new ${label.toLowerCase()}`} onChange={event => {
-            const name = event.target.value;
+        <label key={kind}>{label}<SearchSelect maxLength={150} value={lookupNames[kind]} newHint="created when you save the product"
+          placeholder={`Select or type a new ${label.toLowerCase()}`} options={lookupOptions[kind].map(entry => ({ value: entry.id, label: entry.name }))}
+          onChange={name => {
             if (kind === "brands" && name.trim().toLowerCase() !== lookupNames.brands.trim().toLowerCase()) setBrandDescription("");
             setLookupNames(previous => ({ ...previous, [kind]: name }));
             const id = lookupOptions[kind].find(entry => entry.name.toLowerCase() === name.trim().toLowerCase())?.id || null;
@@ -229,7 +230,7 @@ export function ProductEditor({ product, variant, variantMode = false, lookups, 
               ? [...new Set([id, ...(draft.category_ids || [])])]
               : (draft.category_ids || []).filter(category => category !== draft.category_id) }
               : { [field]: id });
-          }} /><datalist id={`${draftKey}${kind}`}>{lookupOptions[kind].map(entry => <option key={entry.id} value={entry.name}/>)}</datalist>
+          }} />
           <small>New {label.toLowerCase()} names are created when you save the product.</small></label>)}
         <div className="inventory-field-with-action">
           <label>HSN / SAC{gstRegistered && !product ? " (required)" : ""}<select required={gstRegistered && !product} value={draft.hsn_code||""} onChange={event=>patch({hsn_code:event.target.value||null})}><option value="">Not set</option>{draft.hsn_code&&!hsnOptions.some(item=>item.code===draft.hsn_code)?<option value={draft.hsn_code}>{draft.hsn_code} (inactive)</option>:null}{hsnOptions.map(item=><option key={item.id} value={item.code}>{item.code} - {item.description} ({item.gst_rate}%)</option>)}</select></label>

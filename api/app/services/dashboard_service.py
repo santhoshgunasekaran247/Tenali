@@ -42,7 +42,8 @@ class DashboardService:
 
         result = {"month": start.replace(day=1), "from_date": start, "to_date": end, "store_id": store_id,
                   "inventory": None, "orders": None, "purchases": None, "sales": None, "outflow": None,
-                  "cash_flow": None, "receivables": None, "borrowing_outstanding": None, "refunds_pending": None}
+                  "cash_flow": None, "receivables": None, "borrowing_outstanding": None, "lending_outstanding": None,
+                  "refunds_pending": None}
         if permitted("inventory"):
             result["inventory"] = one(f"""
                 with quantities as (
@@ -149,7 +150,8 @@ class DashboardService:
                 from receivables where {scope}
             """)
         if permitted("settlements") and stores is None:
-            result["borrowing_outstanding"] = sum(row["net_outstanding"] for row in
-                SettlementsService(self.db).summarize_borrowings(company)["items"])
+            loans = SettlementsService(self.db).summarize_borrowings(company)["items"]
+            result["borrowing_outstanding"] = sum(row["net_outstanding"] for row in loans)
+            result["lending_outstanding"] = sum(row["net_receivable"] for row in loans)
             result["refunds_pending"] = RefundSettlementsService(self.db).summary()
         return result

@@ -8,6 +8,7 @@ import { api } from "../api";
 import { PortalHomeLink } from "../components/PortalHomeLink";
 import { PartySelect } from "../components/PartySelect";
 import { LoanInterestPanel } from "../components/LoanInterestPanel";
+import { useBooksMode } from "../features/booksMode";
 import type {
   Account,
   BorrowingDirection,
@@ -132,6 +133,7 @@ export function SettlementsPage() {
     }
   };
 
+  const { booksOn } = useBooksMode();
   return (
     <div className="ops-page finance-ops-page">
       <section className="ops-hero">
@@ -140,7 +142,7 @@ export function SettlementsPage() {
         <h1>Borrowing & Lending</h1>
         <p>
           Loans the business took (from a bank, a relative or a lender) and loans it gave (to a friend, a worker or another
-          business). Record the money when it moves; each lender or borrower gets its own page in the books automatically.
+          business). Record the money when it moves{booksOn ? "; each lender or borrower gets its own page in the books automatically" : ""}.
         </p>
       </section>
 

@@ -37,7 +37,7 @@ function renderHelp(video) {
 }
 
 test("every guide step points at a real menu entry and its timings run in order", () => {
-  const navigation = load("features/portalNavigation.ts", { "./generalLedger": { generalLedgerEnabled: () => true } });
+  const navigation = load("features/portalNavigation.ts", { "./booksMode": { ledgerScreensOn: () => true } });
   const paths = new Set(navigation.portalEntries.map(entry => entry.path));
   assert.ok(paths.has("/portal/help"), "Help & Guides must be in the menu");
   const routes = read("App.tsx");

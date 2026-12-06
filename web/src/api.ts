@@ -84,6 +84,12 @@ import type {
 } from "./types";
 
 import { tenantFetch } from "./features/tenantTransport";
+import { setBooksStatus } from "./features/booksMode";
+
+function rememberBooks(status: BooksStatus) {
+  setBooksStatus(status);
+  return status;
+}
 
 export const API_BASE = "/api";
 export type BulkKind = "products" | "variants" | "hsn" | "parties" | "brands" | "categories" | "images" | "purchases";
@@ -544,22 +550,25 @@ export const api = {
     });
   },
   booksStatus() {
-    return request<BooksStatus>("/company/books");
+    return request<BooksStatus>("/company/books").then(rememberBooks);
   },
   openBooks() {
-    return request<BooksStatus>("/company/books/open", { method: "POST" });
+    return request<BooksStatus>("/company/books/open", { method: "POST" }).then(rememberBooks);
   },
   prepareBooks() {
-    return request<BooksStatus>("/company/books/prepare", { method: "POST" });
+    return request<BooksStatus>("/company/books/prepare", { method: "POST" }).then(rememberBooks);
   },
   finishBooks() {
-    return request<BooksStatus>("/company/books/finish", { method: "POST" });
+    return request<BooksStatus>("/company/books/finish", { method: "POST" }).then(rememberBooks);
+  },
+  chooseAccountingMode(mode: "simple" | "books") {
+    return request<BooksStatus>("/company/books/choice", { method: "POST", body: JSON.stringify({ mode }) }).then(rememberBooks);
   },
   booksStartPreview() {
     return request<BooksStartPreview>("/company/books/start-preview");
   },
   startBooks(confirmation: string) {
-    return request<BooksStatus>("/company/books/start", { method: "POST", body: JSON.stringify({ confirmation }) });
+    return request<BooksStatus>("/company/books/start", { method: "POST", body: JSON.stringify({ confirmation }) }).then(rememberBooks);
   },
   loanTerms() {
     return request<{ items: LoanTerm[] }>("/settlements/loan-terms");

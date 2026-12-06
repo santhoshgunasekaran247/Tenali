@@ -69,7 +69,7 @@ class PlatformUserUpdate(Strict):
 
 
 class TenantRequest(Strict):
-    kind: Literal["enable_books", "enable_ai", "remove_books", "start_from_scratch", "accounting_only"]
+    kind: Literal["enable_books", "enable_ai", "enable_storefront", "remove_books", "start_from_scratch", "accounting_only"]
     note: str = Field("", max_length=2000)
 
 

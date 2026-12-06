@@ -145,6 +145,8 @@ class WorkspaceReset:
             self._run("parties", "delete from parties where company_id=:company and system_role is null", "parties")
         self.db.execute(text("""update companies set cash_gl_active=false,borrowing_gl_active=false,books_self_serve_at=null,
             books_started_at=null,books_start_date=null where id=:company"""), {"company": self.company_id})
+        if "company_accounting_mode" in tables:
+            self._run("company_accounting_mode", "delete from company_accounting_mode where company_id=:company")
         self.db.execute(text("set local session_replication_role=origin"))
         from app.services.tenant_auth import TenantAuth
 
@@ -165,6 +167,11 @@ class WorkspaceReset:
             self._run(table, f'delete from public."{table}" where company_id=:company', table)
         self.db.execute(text("""update companies set cash_gl_active=false,borrowing_gl_active=false,books_self_serve_at=null,
             books_started_at=null,books_start_date=null where id=:company"""), {"company": self.company_id})
+        if "company_accounting_mode" in tables:
+            # Stopping the books is itself the choice: the workspace carries on with simple accounting.
+            self.db.execute(text("""insert into company_accounting_mode(company_id,mode) values(:company,'simple')
+                on conflict(company_id) do update set mode='simple',chosen_at=now(),chosen_by=null"""),
+                {"company": self.company_id})
         self.db.execute(text("set local session_replication_role=origin"))
         self._check_orphans()
         from app.services import books_access

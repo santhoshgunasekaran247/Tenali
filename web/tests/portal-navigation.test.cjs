@@ -15,7 +15,7 @@ function load(file, overrides = {}) {
   }).outputText;
   vm.runInNewContext(compiled, { exports, window: overrides.window, document: overrides.document, Node: overrides.Node,
     require: name => overrides[name] || (name === "../features/useDismissOutside" ? { useDismissOutside() {} }
-      : name === "./generalLedger" ? { generalLedgerEnabled: () => false } : require(name)) });
+      : name === "./booksMode" ? { ledgerScreensOn: () => false } : require(name)) });
   return exports;
 }
 const navigation = load("features/portalNavigation.ts");
@@ -260,17 +260,22 @@ test("launcher grows from its bottom-right corner on hover and keyboard focus wi
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.tenali-launcher img \{ transition: none; \}/);
 });
 
-test("manual general ledger entry stays hidden unless its build flag is on", () => {
+test("ledger-only screens show only when the workspace keeps full books", () => {
   const user = { role: "owner", modules: [] };
   const off = navigation.visiblePortalEntries(user);
-  assert.ok(!off.some(entry => entry.path === "/portal/general-ledger"));
-  const enabled = load("features/portalNavigation.ts", { "./generalLedger": { generalLedgerEnabled: () => true } });
+  for (const route of ["/portal/general-ledger", "/portal/accounting/vouchers", "/portal/accounting/statements"]) {
+    assert.ok(!off.some(entry => entry.path === route), `${route} is hidden in simple accounting`);
+  }
+  for (const route of ["/portal/accounts", "/portal/business-payments", "/portal/settlements", "/portal/reports"]) {
+    assert.ok(off.some(entry => entry.path === route), `${route} stays in simple accounting`);
+  }
+  const enabled = load("features/portalNavigation.ts", { "./booksMode": { ledgerScreensOn: () => true } });
   assert.ok(enabled.visiblePortalEntries(user).some(entry => entry.path === "/portal/general-ledger"));
   assert.ok(!enabled.visiblePortalEntries({ role: "staff", modules: ["billing"] }).some(entry => entry.path === "/portal/general-ledger"));
 });
 
 test("accountants see finance modules without administrator destinations", () => {
-  const enabled = load("features/portalNavigation.ts", { "./generalLedger": { generalLedgerEnabled: () => true } });
+  const enabled = load("features/portalNavigation.ts", { "./booksMode": { ledgerScreensOn: () => true } });
   const accountant = enabled.visiblePortalEntries({
     role: "accountant",
     modules: ["accounts", "purchases", "reports", "settlements"],
@@ -288,7 +293,7 @@ test("accountants see finance modules without administrator destinations", () =>
 test("every Accounting menu screen has a top tab, grouped into record, reports and setup", () => {
   const help = load("components/AccountingHelp.tsx", {
     "../features/auth": { useAuth: () => ({ user: null }) },
-    "../features/generalLedger": { generalLedgerEnabled: () => true },
+    "../features/booksMode": { useBooksMode: () => ({ status: null, ledgerScreens: true, booksOn: true }) },
     "../features/portalNavigation": navigation,
     "../styles/accounting.css": {},
   });
@@ -305,9 +310,24 @@ test("first-day setup is complete once business, shop, books, bank and links are
   const stores = [{ is_active: true, kind: "offline" }];
   const books = { books_on: true, loan_accounts: [], money_accounts: [
     { kind: "bank", store_name: null, linked: true, balance: 0 }, { kind: "cash", store_name: "Shop", linked: true, balance: 0 }] };
-  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, books)), true);
+  const done = (status, shops = stores) => progress.setupComplete(progress.setupStepsDone(company, shops, status), status);
+  assert.equal(done(books), true);
   const unlinked = { ...books, money_accounts: [{ ...books.money_accounts[0], linked: false }] };
-  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, unlinked)), false);
-  assert.equal(progress.setupComplete(progress.setupStepsDone(company, [], books)), false);
-  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, { ...books, money_accounts: [books.money_accounts[1]] })), false);
+  assert.equal(done(unlinked), false);
+  assert.equal(done(books, []), false);
+  assert.equal(done({ ...books, money_accounts: [books.money_accounts[1]] }), false);
+});
+
+test("simple accounting has its own first-day steps without opening the books or checking ledger links", () => {
+  const progress = load("features/setupProgress.ts", { "../api": { api: {} } });
+  const company = { company_name: "Acme", address: "Chennai", gst_registered: false };
+  const stores = [{ is_active: true, kind: "offline" }];
+  const simple = { books_on: false, mode_choice: "simple", needs_choice: false, loan_accounts: [], money_accounts: [
+    { kind: "bank", store_name: null, linked: false, balance: 0 }] };
+  const keys = steps => steps.map(step => step.key).join(",");
+  assert.equal(keys(progress.setupSteps(simple)), "welcome,business,shops,lists,banks,money,ready");
+  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, simple), simple), true);
+  const planned = { ...simple, mode_choice: "books" };
+  assert.equal(keys(progress.setupSteps(planned)), "welcome,business,shops,lists,banks,books,money,check,ready");
+  assert.equal(progress.setupComplete(progress.setupStepsDone(company, stores, planned), planned), false);
 });

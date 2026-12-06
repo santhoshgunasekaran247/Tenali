@@ -80,7 +80,7 @@ export function CardSettlementsPage() {
       <PortalHomeLink />
       <p className="eyebrow">Accounting</p>
       <h1>Card &amp; Online Payment Settlements</h1>
-      <p>Card, UPI and online payments that have not reached your bank ledger yet, and a place to record each payout when it arrives. UPI accounts linked to a bank send money straight there and only show here if an older balance is left.</p>
+      <p>Card, UPI and online payments that have not reached your bank yet, and a place to record each payout when it arrives. UPI accounts linked to a bank send money straight there and only show here if an older balance is left.</p>
     </section>
     <AccountingHelp help={help} open />
     {error ? <FloatingAlert>{error}</FloatingAlert> : null}

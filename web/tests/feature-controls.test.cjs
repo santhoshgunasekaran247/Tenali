@@ -32,7 +32,8 @@ test("platform AI route, separate client controls and disabled tenant switches a
   const company = src("pages/CompanySetupPage.tsx");
   assert.match(company, /storefront_enabled: company\.features\?\.storefront\.platform_allowed \? company\.storefront_enabled !== false : undefined/);
   assert.match(company, /disabled=\{!company\.features\?\.storefront\.platform_allowed\}/);
-  assert.match(company, /Contact platform/);
+  assert.match(company, /<RequestButton kind="enable_storefront"/);
+  assert.doesNotMatch(company, /Contact platform/);
   assert.match(company, /<TenantAISettings/);
   assert.match(src("components/TenantAISettings.tsx"), /expected_version: features\.ai_settings_version/);
   assert.match(src("components/PlatformWorkspaceFeatures.tsx"), /expected_version: status\.version/);
